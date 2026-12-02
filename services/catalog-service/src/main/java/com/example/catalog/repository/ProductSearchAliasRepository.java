@@ -47,6 +47,54 @@ public interface ProductSearchAliasRepository extends JpaRepository<ProductSearc
             @Param("query") String query,
             Pageable pageable);
 
+    @Query(
+            value = """
+        SELECT p.*
+        FROM product_search_aliases p
+        WHERE p.status = :status
+          AND (:categoryId IS NULL OR p.category_id = :categoryId)
+          AND (:minPrice IS NULL OR p.price >= :minPrice)
+          AND (:maxPrice IS NULL OR p.price <= :maxPrice)
+          AND (
+              :query IS NULL
+              OR LOWER(p.name) LIKE LOWER(CONCAT('%', :query, '%'))
+              OR LOWER(p.description) LIKE LOWER(CONCAT('%', :query, '%'))
+          )
+          AND (
+              CAST(:attributes AS jsonb) = '{}'::jsonb
+              OR p.attributes @> CAST(:attributes AS jsonb)
+          )
+        ORDER BY p.created_at DESC
+        """,
+            countQuery = """
+        SELECT COUNT(*)
+        FROM product_search_aliases p
+        WHERE p.status = :status
+          AND (:categoryId IS NULL OR p.category_id = :categoryId)
+          AND (:minPrice IS NULL OR p.price >= :minPrice)
+          AND (:maxPrice IS NULL OR p.price <= :maxPrice)
+          AND (
+              :query IS NULL
+              OR LOWER(p.name) LIKE LOWER(CONCAT('%', :query, '%'))
+              OR LOWER(p.description) LIKE LOWER(CONCAT('%', :query, '%'))
+          )
+          AND (
+              CAST(:attributes AS jsonb) = '{}'::jsonb
+              OR p.attributes @> CAST(:attributes AS jsonb)
+          )
+        """,
+            nativeQuery = true
+    )
+    Page<ProductSearchAlias> searchProducts(
+            @Param("status") String status,
+            @Param("categoryId") UUID categoryId,
+            @Param("minPrice") BigDecimal minPrice,
+            @Param("maxPrice") BigDecimal maxPrice,
+            @Param("query") String query,
+            @Param("attributes") String attributes,
+            Pageable pageable
+    );
+
     void deleteByProductId(UUID productId);
 
 }
