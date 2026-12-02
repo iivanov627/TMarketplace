@@ -4,6 +4,7 @@ import com.example.catalog.entity.ProductStatus;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
 
 public record ProductResponse(
         UUID id,
@@ -13,6 +14,7 @@ public record ProductResponse(
         String description,
         BigDecimal price,
         Integer stock,
-        ProductStatus status
+        ProductStatus status,
+        JsonNode attributes
 ) {
 }
