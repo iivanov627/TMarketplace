@@ -1,17 +1,22 @@
 package com.example.catalog.service;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
+import com.example.catalog.entity.Product;
+import com.example.catalog.entity.ProductStatus;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import com.example.catalog.entity.Product;
-import com.example.catalog.entity.ProductSearchDocument;
-import com.example.catalog.entity.ProductStatus;
+import co.elastic.clients.util.NamedValue;
+import co.elastic.clients.elasticsearch._types.mapping.DynamicTemplate;
+
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -59,6 +64,7 @@ public class ElasticsearchProductSearchService {
             UUID categoryId,
             BigDecimal minPrice,
             BigDecimal maxPrice,
+            String attributes,
             Pageable pageable
     ) {
         Query query = Query.of(q -> q.bool(bool -> {
@@ -78,6 +84,12 @@ public class ElasticsearchProductSearchService {
             }
             if (maxPrice != null) {
                 bool.filter(f -> f.range(r -> r.number(n -> n.field("price").lte(maxPrice.doubleValue()))));
+            }
+            if (attributes != null && !attributes.isBlank()) {
+                bool.filter(f -> f.queryString(qs -> qs
+                        .query("*" + attributes.trim() + "*")
+                        .fields("attributes.*")
+                ));
             }
             return bool;
         }));
@@ -115,6 +127,7 @@ public class ElasticsearchProductSearchService {
             UUID categoryId,
             BigDecimal minPrice,
             BigDecimal maxPrice,
+            String attributes,
             Pageable pageable,
             Throwable t
     ) {
@@ -157,6 +170,16 @@ public class ElasticsearchProductSearchService {
                 CreateIndexRequest request = CreateIndexRequest.of(create -> create
                         .index(indexName)
                         .mappings(mapping -> mapping
+                                .dynamicTemplates(
+                                        new NamedValue<>(
+                                                "attributes_strings",
+                                                DynamicTemplate.of(t -> t
+                                                        .pathMatch("attributes.*")
+                                                        .matchMappingType("string")
+                                                        .mapping(m -> m.keyword(k -> k))
+                                                )
+                                        )
+                                )
                                 .properties("id", p -> p.keyword(k -> k))
                                 .properties("sellerId", p -> p.keyword(k -> k))
                                 .properties("categoryId", p -> p.keyword(k -> k))
@@ -165,7 +188,9 @@ public class ElasticsearchProductSearchService {
                                 .properties("price", p -> p.double_(d -> d))
                                 .properties("stock", p -> p.integer(i -> i))
                                 .properties("status", p -> p.keyword(k -> k))
-                                .properties("createdAt", p -> p.date(d -> d))));
+                                .properties("createdAt", p -> p.date(d -> d))
+                                .properties("attributes", p -> p.object(o -> o.enabled(true)))
+                        ));
                 client.indices().create(request);
                 log.info("Created Elasticsearch index: {}", indexName);
             }
