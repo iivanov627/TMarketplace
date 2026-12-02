@@ -12,11 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -185,7 +183,7 @@ public class CategoryService {
     }
 
     private String normalizeName(String name) {
-        return name.trim();
+        return name == null ? null : name.trim();
     }
 
     private JsonNode toJson(List<CategoryAttribute> attributes) {
