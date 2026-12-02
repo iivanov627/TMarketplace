@@ -47,6 +47,7 @@ public class ProductController {
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) String attributes,
             @PageableDefault(
                     size = 20,
                     sort = "createdAt",
@@ -64,6 +65,7 @@ public class ProductController {
                 categoryId,
                 minPrice,
                 maxPrice,
+                attributes,
                 pageable
         );
     }
@@ -91,8 +93,15 @@ public class ProductController {
         if (!admin && !sellerId.equals(request.sellerId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seller can create products only for their own account");
         }
-        ProductDraftRequest ownedRequest = new ProductDraftRequest(sellerId, request.categoryId(), request.name(),
-                request.description(), request.price(), request.stock());
+        ProductDraftRequest ownedRequest = new ProductDraftRequest(
+                sellerId,
+                request.categoryId(),
+                request.name(),
+                request.description(),
+                request.price(),
+                request.stock(),
+                request.attributes());
+
         return productService.createDraft(ownedRequest);
     }
 
@@ -213,7 +222,7 @@ public class ProductController {
     }
 
     @DeleteMapping("/{productId}")
-    @Operation(summary = "Удалить товар навсегда")
+    @Operation(summary = "Удалить товар")
     @SecurityRequirement(name = "bearerAuth")
     public ProductResponse deleteProduct(
             @AuthenticationPrincipal Jwt jwt,
