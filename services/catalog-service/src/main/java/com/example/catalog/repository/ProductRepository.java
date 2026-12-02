@@ -33,8 +33,11 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
 
     List<Product> findAllByStatusAndArchivedAtBefore(
             ProductStatus status,
+
             LocalDateTime archivedAt
     );
 
     Optional<Product> findByIdAndSellerId(UUID id, UUID sellerId);
+
+    boolean existsByCategoryId(UUID categoryId);
 }
