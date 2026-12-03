@@ -61,7 +61,10 @@ public class JwtSecurityConfig {
                                 "/auth/login",
                                 "/auth/refresh",
                                 "/auth/logout").permitAll()
-                        .pathMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                        .pathMatchers(HttpMethod.GET,
+                                "/api/products/**").permitAll()
+                        .pathMatchers(HttpMethod.GET,
+                                "/api/categories/**").permitAll()
                         .pathMatchers(HttpMethod.GET,
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
