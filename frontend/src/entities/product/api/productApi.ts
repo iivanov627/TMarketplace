@@ -1,73 +1,52 @@
-import { apiClient, type Page } from '../../../shared/api';
-import { MOCK_PRODUCTS } from '../model/mockProducts';
-import type { Product, ProductListParams } from '../model/types';
+import { apiClient } from '../../../shared/api';
+import type {
+  Category,
+  CategoryTreeNode,
+  PageResponse,
+  Product,
+  ProductsFilterParams,
+} from '../model/types';
 
-const USE_MOCK = false;
 
 export const productApi = {
-  async list(params: ProductListParams, signal?: AbortSignal): Promise<Page<Product>> {
-    let items: Product[] = [];
-
-    if (USE_MOCK) {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      items = [...MOCK_PRODUCTS];
-
-      if (params.q) {
-        const query = params.q.toLowerCase();
-        items = items.filter(
-          (item) =>
-            item.name.toLowerCase().includes(query) ||
-            item.description.toLowerCase().includes(query)
-        );
-      }
-      if (params.categoryId) {
-        items = items.filter((item) => item.categoryId === params.categoryId);
-      }
-      if (params.minPrice !== undefined) {
-        items = items.filter((item) => item.price >= params.minPrice!);
-      }
-      if (params.maxPrice !== undefined) {
-        items = items.filter((item) => item.price <= params.maxPrice!);
-      }
-    } else {
-      const { data } = await apiClient.get<Product[]>('/products', {
-        params: {
-          q: params.q,
-          categoryId: params.categoryId,
-          minPrice: params.minPrice,
-          maxPrice: params.maxPrice,
-        },
-        signal,
-        skipAuth: true,
-      });
-      items = data;
-    }
-
-    // Нарезаем массив на страницы на стороне клиента, пока бэкенд отдает весь список целиком
-    const page = params.page ?? 1;
-    const size = params.size ?? 12;
-    const total = items.length;
-    const totalPages = Math.max(1, Math.ceil(total / size));
-    const startIndex = (page - 1) * size;
-
-    return {
-      items: items.slice(startIndex, startIndex + size),
-      total,
-      page,
-      size,
-      totalPages,
+  async getProducts(params: ProductsFilterParams, signal?: AbortSignal): Promise<PageResponse<Product>> {
+    const cleanParams: Record<string, string | number> = {
+      page: params.page ?? 0,
+      size: params.size ?? 12,
     };
+
+    if (params.q?.trim()) cleanParams.q = params.q.trim();
+    if (params.categoryId) cleanParams.categoryId = params.categoryId;
+    if (params.minPrice !== undefined) cleanParams.minPrice = params.minPrice;
+    if (params.maxPrice !== undefined) cleanParams.maxPrice = params.maxPrice;
+    if (params.sort) cleanParams.sort = params.sort;
+
+    const { data } = await apiClient.get<PageResponse<Product>>('/products', {
+      params: cleanParams,
+      signal,
+      skipAuth: true,
+    });
+    return data;
   },
 
-  async getById(productId: string, signal?: AbortSignal): Promise<Product> {
-    if (USE_MOCK) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const found = MOCK_PRODUCTS.find((item) => item.id === productId);
-      if (!found) throw new Error('Товар не найден');
-      return found;
-    }
-
+  async getProductById(productId: string, signal?: AbortSignal): Promise<Product> {
     const { data } = await apiClient.get<Product>(`/products/${productId}`, {
+      signal,
+      skipAuth: true,
+    });
+    return data;
+  },
+
+  async getCategories(signal?: AbortSignal): Promise<Category[]> {
+    const { data } = await apiClient.get<Category[]>('/categories', {
+      signal,
+      skipAuth: true,
+    });
+    return data;
+  },
+
+  async getCategoryTree(signal?: AbortSignal): Promise<CategoryTreeNode[]> {
+    const { data } = await apiClient.get<CategoryTreeNode[]>('/categories/tree', {
       signal,
       skipAuth: true,
     });
