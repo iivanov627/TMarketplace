@@ -8,9 +8,9 @@ import com.example.catalog.entity.Category;
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductStatus;
-import com.example.catalog.repository.CategoryRepository;
-import com.example.catalog.repository.ProductRepository;
-import com.example.catalog.repository.ProductSearchAliasRepository;
+import com.example.catalog.port.CategoryCatalog;
+import com.example.catalog.port.ProductCatalog;
+import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
 
 import org.springframework.http.HttpStatus;
@@ -39,9 +39,9 @@ public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
 
-    private final ProductRepository productRepository;
-    private final CategoryRepository categoryRepository;
-    private final ProductSearchAliasRepository searchAliases;
+    private final ProductCatalog products;
+    private final CategoryCatalog categories;
+    private final ProductSearchCatalog searchAliases;
     private final ElasticsearchProductSearchService elasticsearchSearch;
     private final ObjectMapper objectMapper;
 
@@ -100,7 +100,7 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public ProductResponse getProductCard(UUID productId, UUID sellerId, boolean admin) {
-        Product product = productRepository.findById(productId)
+        Product product = products.findById(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (!admin && product.getStatus() != ProductStatus.PUBLISHED) {
@@ -176,7 +176,7 @@ public class ProductService {
 
     @Transactional
     public ProductResponse approveProduct(UUID producId) {
-        Product product = productRepository.findById(producId)
+        Product product = products.findById(producId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (product.getStatus() != ProductStatus.PENDING_MODERATION) {
@@ -203,7 +203,7 @@ public class ProductService {
 
     @Transactional
     public ProductResponse rejectProduct(UUID productid) {
-        Product product = productRepository.findById(productid)
+        Product product = products.findById(productid)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (product.getStatus() != ProductStatus.PENDING_MODERATION) {
@@ -268,7 +268,7 @@ public class ProductService {
 
     @Transactional
     public void deleteExpiredArchivedProduct(UUID productId) {
-        Product product = productRepository.findById(productId)
+        Product product = products.findById(productId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Product not found"
@@ -284,7 +284,7 @@ public class ProductService {
 
         searchAliases.deleteByProductId(productId);
         elasticsearchSearch.delete(productId);
-        productRepository.delete(product);
+        products.delete(product);
 
         log.info("Product permanently deleted after 30 days in archive: {}", productId);
     }
@@ -303,7 +303,7 @@ public class ProductService {
 
     private ProductResponse saveAndUpdateSearchAlias(Product product) {
         product.attachPriceAndInventory();
-        product = productRepository.save(product);
+        product = products.save(product);
         ProductResponse response = toResponse(product);
         searchAliases.save(ProductSearchAlias.from(product));
         elasticsearchSearch.index(product);
@@ -311,18 +311,18 @@ public class ProductService {
     }
 
     private Category getCategory(UUID categoryId) {
-        return categoryRepository.findById(categoryId)
+        return categories.findById(categoryId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
     }
 
     private Product getSellerProduct(UUID productId, UUID sellerId) {
-        return productRepository.findByIdAndSellerId(productId, sellerId)
+        return products.findByIdAndSellerId(productId, sellerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
     }
 
     private Product getProductForActor(UUID productId, UUID sellerId, boolean admin) {
         if (admin) {
-            return productRepository.findById(productId)
+            return products.findById(productId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
         }
         return getSellerProduct(productId, sellerId);
@@ -379,7 +379,7 @@ public class ProductService {
     @EventListener(ApplicationReadyEvent.class)
     @Transactional(readOnly = true)
     public void reindexProductsOnStartup() {
-        List<Product> allProducts = productRepository.findAll();
+        List<Product> allProducts = products.findAll();
 
         log.info("Starting Elasticsearch reindexing. Products found: {}", allProducts.size());
 

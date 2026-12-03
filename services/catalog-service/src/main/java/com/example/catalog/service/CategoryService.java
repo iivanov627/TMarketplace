@@ -2,8 +2,8 @@ package com.example.catalog.service;
 
 import com.example.catalog.dto.*;
 import com.example.catalog.entity.Category;
-import com.example.catalog.repository.CategoryRepository;
-import com.example.catalog.repository.ProductRepository;
+import com.example.catalog.port.CategoryCatalog;
+import com.example.catalog.port.ProductCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -21,15 +21,15 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CategoryService {
 
-    private final CategoryRepository categoryRepository;
-    private final ProductRepository productRepository;
+    private final CategoryCatalog categories;
+    private final ProductCatalog products;
     private final ObjectMapper objectMapper;
 
     @Transactional
     public CategoryResponse createCategory(CategoryCreateRequest request) {
         String name = normalizeName(request.name());
 
-        if (categoryRepository.existsByNameIgnoreCase(name)) {
+        if (categories.existsByNameIgnoreCase(name)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "Category with this name already exists"
             );
@@ -47,7 +47,7 @@ public class CategoryService {
                 .attributes(attributes)
                 .build();
 
-        return toResponse(categoryRepository.save(category));
+        return toResponse(categories.save(category));
     }
 
     @Transactional
@@ -56,7 +56,7 @@ public class CategoryService {
 
         String name = normalizeName(request.name());
 
-        if (categoryRepository.existsByNameIgnoreCaseAndIdNot(name, categoryId)) {
+        if (categories.existsByNameIgnoreCaseAndIdNot(name, categoryId)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "Category with this name already exists"
             );
@@ -72,33 +72,33 @@ public class CategoryService {
         category.setParent(parent);
         category.setAttributes(toJson(request.attributes()));
 
-        return toResponse(categoryRepository.save(category));
+        return toResponse(categories.save(category));
     }
 
     @Transactional
     public void deleteCategory(UUID categoryId) {
         Category category = getCategory(categoryId);
 
-        if (categoryRepository.existsByParentId(categoryId)) {
+        if (categories.existsByParentId(categoryId)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Cannot delete category with child categories"
             );
         }
 
-        if (productRepository.existsByCategoryId(categoryId)) {
+        if (products.existsByCategoryId(categoryId)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Cannot delete category containing products"
             );
         }
 
-        categoryRepository.delete(category);
+        categories.delete(category);
     }
 
     @Transactional(readOnly = true)
     public List<CategoryResponse> getCategories() {
-        return categoryRepository.findAllByOrderByNameAsc()
+        return categories.findAllByOrderByNameAsc()
                 .stream()
                 .map(this::toResponse)
                 .toList();
@@ -111,7 +111,7 @@ public class CategoryService {
 
     @Transactional(readOnly = true)
     public List<CategoryTreeResponse> getCategoryTree() {
-        List<Category> categories = categoryRepository.findAllByOrderByNameAsc();
+        List<Category> categories = this.categories.findAllByOrderByNameAsc();
 
         Map<UUID, List<Category>> childrenByParent = categories.stream()
                 .filter(category -> category.getParent() != null)
@@ -153,7 +153,7 @@ public class CategoryService {
             );
         }
 
-        return categoryRepository.findAllByAttributeName(name.trim())
+        return categories.findAllByAttributeName(name.trim())
                 .stream()
                 .map(this::toResponse)
                 .toList();
@@ -175,7 +175,7 @@ public class CategoryService {
     }
 
     private Category getCategory(UUID categoryId) {
-        return categoryRepository.findById(categoryId)
+        return categories.findById(categoryId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Category not found"
 

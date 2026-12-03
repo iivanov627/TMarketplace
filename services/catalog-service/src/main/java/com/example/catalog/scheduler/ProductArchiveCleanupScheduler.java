@@ -2,7 +2,7 @@ package com.example.catalog.scheduler;
 
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
-import com.example.catalog.repository.ProductRepository;
+import com.example.catalog.port.ProductCatalog;
 import com.example.catalog.service.ProductService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,7 +17,7 @@ import java.util.List;
 @Slf4j
 public class ProductArchiveCleanupScheduler {
 
-    private final ProductRepository productRepository;
+    private final ProductCatalog products;
     private final ProductService productService;
 
     @Scheduled(cron = "0 0 3 * * *")
@@ -25,7 +25,7 @@ public class ProductArchiveCleanupScheduler {
         LocalDateTime expirationDate = LocalDateTime.now().minusDays(30);
 
         List<Product> expiredProducts =
-                productRepository.findAllByStatusAndArchivedAtBefore(
+                products.findAllByStatusAndArchivedAtBefore(
                         ProductStatus.ARCHIVED,
                         expirationDate
                 );
