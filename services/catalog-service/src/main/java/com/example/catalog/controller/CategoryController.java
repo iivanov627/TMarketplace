@@ -4,7 +4,7 @@ import com.example.catalog.dto.CategoryCreateRequest;
 import com.example.catalog.dto.CategoryUpdateRequest;
 import com.example.catalog.dto.CategoryResponse;
 import com.example.catalog.dto.CategoryTreeResponse;
-import com.example.catalog.service.CategoryService;
+import com.example.catalog.application.CategoryFeatures;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,7 +25,7 @@ import java.util.UUID;
 @Tag(name = "Категории", description = "Управление категориями каталога")
 public class CategoryController {
 
-    private final CategoryService categoryService;
+    private final CategoryFeatures categoryService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

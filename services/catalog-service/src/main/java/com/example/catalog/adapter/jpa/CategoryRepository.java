@@ -1,4 +1,4 @@
-package com.example.catalog.repository;
+package com.example.catalog.adapter.jpa;
 
 import com.example.catalog.entity.Category;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -8,7 +8,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.UUID;
 
-public interface CategoryRepository extends JpaRepository<Category, UUID> {
+interface CategoryRepository extends JpaRepository<Category, UUID> {
 
     boolean existsByNameIgnoreCase(String name);
 
@@ -29,4 +29,16 @@ public interface CategoryRepository extends JpaRepository<Category, UUID> {
     ORDER BY c.name
     """, nativeQuery = true)
     List<Category> findAllByAttributeName(@Param("name") String name);
+
+    @Query(value = """
+            WITH RECURSIVE category_tree(id) AS (
+                SELECT id FROM categories WHERE id = :categoryId
+                UNION
+                SELECT child.id
+                FROM categories child
+                JOIN category_tree parent ON child.parent_id = parent.id
+            )
+            SELECT id FROM category_tree
+            """, nativeQuery = true)
+    List<UUID> findCategoryAndDescendantIds(@Param("categoryId") UUID categoryId);
 }

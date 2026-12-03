@@ -1,9 +1,8 @@
-package com.example.catalog.adapter;
+package com.example.catalog.adapter.jpa;
 
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.port.ProductCatalog;
-import com.example.catalog.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
@@ -13,7 +12,7 @@ import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
-public class JpaProductCatalog implements ProductCatalog {
+public class ProductCatalogJpaAdapter implements ProductCatalog {
     private final ProductRepository repository;
     public Optional<Product> findById(UUID id) { return repository.findById(id); }
     public Optional<Product> findByIdAndSellerId(UUID id, UUID sellerId) { return repository.findByIdAndSellerId(id, sellerId); }

@@ -3,7 +3,7 @@ package com.example.catalog.controller;
 import com.example.catalog.dto.ProductResponse;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
-import com.example.catalog.service.ProductService;
+import com.example.catalog.application.ProductFeatures;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,7 +38,7 @@ import java.util.UUID;
 @Tag(name = "Товары", description = "Публичный каталог товаров")
 public class ProductController {
 
-    private final ProductService productService;
+    private final ProductFeatures productService;
 
     @GetMapping
     @Operation(summary = "Список опубликованных товаров")
@@ -72,6 +72,7 @@ public class ProductController {
 
     @GetMapping("/{productId}")
     @Operation(summary = "Получить карточку товара по ID")
+    @SecurityRequirement(name = "bearerAuth")
     public ProductResponse getProductCard(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID productId) {

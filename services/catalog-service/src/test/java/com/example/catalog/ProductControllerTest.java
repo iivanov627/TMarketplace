@@ -8,11 +8,9 @@ import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
-import com.example.catalog.repository.CategoryRepository;
-import com.example.catalog.repository.ProductRepository;
-import com.example.catalog.repository.ProductSearchAliasRepository;
+import com.example.catalog.adapter.jpa.CatalogRepositoryTestAccess;
+import com.example.catalog.application.ProductFeatures;
 import com.example.catalog.service.ElasticsearchProductSearchService;
-import com.example.catalog.service.ProductService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,16 +48,10 @@ class ProductControllerTest {
     MockMvc mockMvc;
 
     @Autowired
-    ProductRepository products;
+    CatalogRepositoryTestAccess catalogData;
 
     @Autowired
-    CategoryRepository categories;
-
-    @Autowired
-    ProductSearchAliasRepository searchAliases;
-
-    @Autowired
-    ProductService productService;
+    ProductFeatures productService;
 
     @MockBean
     ElasticsearchProductSearchService elasticsearchSearch;
@@ -68,30 +60,28 @@ class ProductControllerTest {
 
     @BeforeEach
     void setUp() {
-        searchAliases.deleteAll();
-        products.deleteAll();
-        categories.deleteAll();
+        catalogData.clear();
 
-        Category category = categories.save(
+        Category category = catalogData.save(
                 Category.builder()
                         .name("Книги")
                         .build()
         );
 
-        publishedProduct = products.save(
+        publishedProduct = catalogData.save(
                 product(category, "Опубликован", ProductStatus.PUBLISHED)
         );
 
-        Product draft = products.save(
+        Product draft = catalogData.save(
                 product(category, "Черновик", ProductStatus.DRAFT)
         );
 
-        searchAliases.save(ProductSearchAlias.from(publishedProduct));
-        searchAliases.save(ProductSearchAlias.from(draft));
+        catalogData.save(ProductSearchAlias.from(publishedProduct));
+        catalogData.save(ProductSearchAlias.from(draft));
 
         when(elasticsearchSearch.searchPublished(
                 nullable(String.class),
-                nullable(UUID.class),
+                nullable(List.class),
                 nullable(BigDecimal.class),
                 nullable(BigDecimal.class),
                 nullable(String.class),
@@ -118,7 +108,7 @@ class ProductControllerTest {
     void fallsBackToSqlAliasWhenElasticsearchIsUnavailable() throws Exception {
         when(elasticsearchSearch.searchPublished(
                 nullable(String.class),
-                nullable(UUID.class),
+                nullable(List.class),
                 nullable(BigDecimal.class),
                 nullable(BigDecimal.class),
                 nullable(String.class),
@@ -138,7 +128,7 @@ class ProductControllerTest {
         UUID sellerId = UUID.fromString(
                 "11111111-1111-1111-1111-111111111111"
         );
-        UUID categoryId = categories.findAll().getFirst().getId();
+        UUID categoryId = catalogData.categories().getFirst().getId();
 
         ProductDraftRequest createRequest = new ProductDraftRequest(
                 sellerId,
@@ -151,7 +141,7 @@ class ProductControllerTest {
         );
 
         var created = productService.createDraft(createRequest);
-        var createdAlias = searchAliases.findById(created.id()).orElseThrow();
+        var createdAlias = catalogData.findAlias(created.id()).orElseThrow();
         assertThat(createdAlias.getAttributes().get("Цвет").asText())
                 .isEqualTo("Чёрный");
 
@@ -185,7 +175,7 @@ class ProductControllerTest {
                 editRequest
         );
 
-        var updatedAlias = searchAliases.findById(created.id()).orElseThrow();
+        var updatedAlias = catalogData.findAlias(created.id()).orElseThrow();
 
         assertThat(updatedAlias.getName()).isEqualTo("Обновлённый товар");
         assertThat(updatedAlias.getDescription()).isEqualTo("Новое описание");
@@ -199,7 +189,7 @@ class ProductControllerTest {
                 new ProductInventoryUpdateRequest(new BigDecimal("80.00"), 9)
         );
 
-        var inventoryAlias = searchAliases.findById(created.id()).orElseThrow();
+        var inventoryAlias = catalogData.findAlias(created.id()).orElseThrow();
 
         assertThat(inventoryAlias.getPrice()).isEqualByComparingTo("80.00");
         assertThat(inventoryAlias.getStock()).isEqualTo(9);
