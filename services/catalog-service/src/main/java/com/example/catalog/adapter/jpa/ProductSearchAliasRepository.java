@@ -1,4 +1,4 @@
-package com.example.catalog.repository;
+package com.example.catalog.adapter.jpa;
 
 import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductStatus;
@@ -12,7 +12,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
-public interface ProductSearchAliasRepository extends JpaRepository<ProductSearchAlias, UUID> {
+interface ProductSearchAliasRepository extends JpaRepository<ProductSearchAlias, UUID> {
 
     @Query("""
             select p from ProductSearchAlias p
@@ -52,7 +52,19 @@ public interface ProductSearchAliasRepository extends JpaRepository<ProductSearc
         SELECT p.*
         FROM product_search_aliases p
         WHERE p.status = :status
-          AND (:categoryId IS NULL OR p.category_id = :categoryId)
+          AND (
+              :categoryId IS NULL
+              OR p.category_id IN (
+                  WITH RECURSIVE category_tree(id) AS (
+                      SELECT id FROM categories WHERE id = :categoryId
+                      UNION
+                      SELECT child.id
+                      FROM categories child
+                      JOIN category_tree parent ON child.parent_id = parent.id
+                  )
+                  SELECT id FROM category_tree
+              )
+          )
           AND (:minPrice IS NULL OR p.price >= :minPrice)
           AND (:maxPrice IS NULL OR p.price <= :maxPrice)
           AND (
@@ -70,7 +82,19 @@ public interface ProductSearchAliasRepository extends JpaRepository<ProductSearc
         SELECT COUNT(*)
         FROM product_search_aliases p
         WHERE p.status = :status
-          AND (:categoryId IS NULL OR p.category_id = :categoryId)
+          AND (
+              :categoryId IS NULL
+              OR p.category_id IN (
+                  WITH RECURSIVE category_tree(id) AS (
+                      SELECT id FROM categories WHERE id = :categoryId
+                      UNION
+                      SELECT child.id
+                      FROM categories child
+                      JOIN category_tree parent ON child.parent_id = parent.id
+                  )
+                  SELECT id FROM category_tree
+              )
+          )
           AND (:minPrice IS NULL OR p.price >= :minPrice)
           AND (:maxPrice IS NULL OR p.price <= :maxPrice)
           AND (

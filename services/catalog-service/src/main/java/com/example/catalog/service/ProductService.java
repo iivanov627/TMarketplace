@@ -1,5 +1,6 @@
 package com.example.catalog.service;
 
+import com.example.catalog.application.ProductFeatures;
 import com.example.catalog.dto.ProductResponse;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
@@ -12,6 +13,9 @@ import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.port.ProductCatalog;
 import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
+import com.example.catalog.event.ProductSearchIndexRequested;
+import com.example.catalog.event.ProductSearchRemovalRequested;
+import org.springframework.context.ApplicationEventPublisher;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -35,7 +39,7 @@ import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
-public class ProductService {
+class ProductService implements ProductFeatures {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
 
@@ -44,6 +48,7 @@ public class ProductService {
     private final ProductSearchCatalog searchAliases;
     private final ElasticsearchProductSearchService elasticsearchSearch;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher events;
 
     @Transactional(readOnly = true)
     public Page<ProductResponse> getProducts(
@@ -62,12 +67,15 @@ public class ProductService {
         }
 
         String normalizedQuery = normalizeQuery(query);
+        List<UUID> categoryIds = categoryId == null
+                ? null
+                : categories.findCategoryAndDescendantIds(categoryId);
 
         try {
             Page<ProductSearchDocument> results =
                     elasticsearchSearch.searchPublished(
                             normalizedQuery,
-                            categoryId,
+                            categoryIds,
                             minPrice,
                             maxPrice,
                             attributes,
@@ -282,9 +290,8 @@ public class ProductService {
             return;
         }
 
-        searchAliases.deleteByProductId(productId);
-        elasticsearchSearch.delete(productId);
         products.delete(product);
+        events.publishEvent(new ProductSearchRemovalRequested(productId));
 
         log.info("Product permanently deleted after 30 days in archive: {}", productId);
     }
@@ -305,8 +312,10 @@ public class ProductService {
         product.attachPriceAndInventory();
         product = products.save(product);
         ProductResponse response = toResponse(product);
-        searchAliases.save(ProductSearchAlias.from(product));
-        elasticsearchSearch.index(product);
+        events.publishEvent(new ProductSearchIndexRequested(
+                ProductSearchAlias.from(product),
+                ProductSearchDocument.from(product)
+        ));
         return response;
     }
 

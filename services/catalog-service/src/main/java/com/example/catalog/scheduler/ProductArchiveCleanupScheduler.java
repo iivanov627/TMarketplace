@@ -3,7 +3,7 @@ package com.example.catalog.scheduler;
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.port.ProductCatalog;
-import com.example.catalog.service.ProductService;
+import com.example.catalog.application.ProductFeatures;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,7 +18,7 @@ import java.util.List;
 public class ProductArchiveCleanupScheduler {
 
     private final ProductCatalog products;
-    private final ProductService productService;
+    private final ProductFeatures productService;
 
     @Scheduled(cron = "0 0 3 * * *")
     public void deleteExpiredArchivedProducts() {

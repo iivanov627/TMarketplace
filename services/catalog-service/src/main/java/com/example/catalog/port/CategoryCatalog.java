@@ -14,5 +14,6 @@ public interface CategoryCatalog {
     boolean existsByParentId(UUID parentId);
     List<Category> findAllByOrderByNameAsc();
     List<Category> findAllByAttributeName(String name);
+    List<UUID> findCategoryAndDescendantIds(UUID categoryId);
     long count();
 }

@@ -7,6 +7,7 @@ import com.example.catalog.entity.ProductStatus;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
@@ -61,7 +62,7 @@ public class ElasticsearchProductSearchService {
     @CircuitBreaker(name = "elasticsearch", fallbackMethod = "fallbackSearch")
     public Page<ProductSearchDocument> searchPublished(
             String text,
-            UUID categoryId,
+            List<UUID> categoryIds,
             BigDecimal minPrice,
             BigDecimal maxPrice,
             String attributes,
@@ -76,8 +77,16 @@ public class ElasticsearchProductSearchService {
                         .fields("name^3", "description")));
             }
             bool.filter(f -> f.term(t -> t.field("status").value(ProductStatus.PUBLISHED.name())));
-            if (categoryId != null) {
-                bool.filter(f -> f.term(t -> t.field("categoryId").value(categoryId.toString())));
+            if (categoryIds != null) {
+                if (categoryIds.isEmpty()) {
+                    bool.must(m -> m.matchNone(matchNone -> matchNone));
+                } else {
+                    bool.filter(f -> f.terms(t -> t
+                            .field("categoryId")
+                            .terms(values -> values.value(categoryIds.stream()
+                                    .map(id -> FieldValue.of(id.toString()))
+                                    .toList()))));
+                }
             }
             if (minPrice != null) {
                 bool.filter(f -> f.range(r -> r.number(n -> n.field("price").gte(minPrice.doubleValue()))));
@@ -124,7 +133,7 @@ public class ElasticsearchProductSearchService {
 
     public Page<ProductSearchDocument> fallbackSearch(
             String text,
-            UUID categoryId,
+            List<UUID> categoryIds,
             BigDecimal minPrice,
             BigDecimal maxPrice,
             String attributes,
@@ -147,14 +156,18 @@ public class ElasticsearchProductSearchService {
     }
 
     public void index(Product product) {
+        index(ProductSearchDocument.from(product));
+    }
+
+    public void index(ProductSearchDocument document) {
         try {
             ensureIndex();
             client.index(i -> i.index(indexName)
-                    .id(product.getId().toString())
-                    .document(ProductSearchDocument.from(product)));
+                    .id(document.id().toString())
+                    .document(document));
         } catch (IOException | RuntimeException exception) {
             log.warn("Could not index product {} in Elasticsearch; SQL search alias remains available",
-                    product.getId(), exception);
+                    document.id(), exception);
         }
     }
 

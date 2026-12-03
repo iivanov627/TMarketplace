@@ -1,5 +1,6 @@
 package com.example.catalog.service;
 
+import com.example.catalog.application.CategoryFeatures;
 import com.example.catalog.dto.*;
 import com.example.catalog.entity.Category;
 import com.example.catalog.port.CategoryCatalog;
@@ -19,7 +20,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
-public class CategoryService {
+class CategoryService implements CategoryFeatures {
 
     private final CategoryCatalog categories;
     private final ProductCatalog products;
