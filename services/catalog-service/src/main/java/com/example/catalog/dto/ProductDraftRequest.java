@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.Map;
 
 public record ProductDraftRequest(
         @NotNull UUID sellerId,
@@ -14,6 +15,7 @@ public record ProductDraftRequest(
         @NotBlank String name,
         @NotBlank String description,
         @NotNull @DecimalMin("0.01") BigDecimal price,
-        @NotNull @Min(0) Integer stock
+        @NotNull @Min(0) Integer stock,
+        Map<String, Object> attributes
 ) {
 }

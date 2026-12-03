@@ -2,8 +2,8 @@ package com.example.catalog.scheduler;
 
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
-import com.example.catalog.repository.ProductRepository;
-import com.example.catalog.service.ProductService;
+import com.example.catalog.port.ProductCatalog;
+import com.example.catalog.application.ProductFeatures;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -17,15 +17,15 @@ import java.util.List;
 @Slf4j
 public class ProductArchiveCleanupScheduler {
 
-    private final ProductRepository productRepository;
-    private final ProductService productService;
+    private final ProductCatalog products;
+    private final ProductFeatures productService;
 
     @Scheduled(cron = "0 0 3 * * *")
     public void deleteExpiredArchivedProducts() {
         LocalDateTime expirationDate = LocalDateTime.now().minusDays(30);
 
         List<Product> expiredProducts =
-                productRepository.findAllByStatusAndArchivedAtBefore(
+                products.findAllByStatusAndArchivedAtBefore(
                         ProductStatus.ARCHIVED,
                         expirationDate
                 );

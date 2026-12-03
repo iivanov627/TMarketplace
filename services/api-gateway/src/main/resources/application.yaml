@@ -34,7 +34,7 @@ spring:
             - id: catalog-service
               uri: ${CATALOG_SERVICE_URL:http://catalog-service:8082}
               predicates:
-                - Path=/api/products/**
+                - Path=/api/products/**,/api/categories/**
 
             - id: user-service
               uri: http://${SERVICE_HOST:user-service}:8083

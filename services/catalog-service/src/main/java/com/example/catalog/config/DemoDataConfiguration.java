@@ -4,9 +4,9 @@ import com.example.catalog.entity.Category;
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductStatus;
-import com.example.catalog.repository.CategoryRepository;
-import com.example.catalog.repository.ProductRepository;
-import com.example.catalog.repository.ProductSearchAliasRepository;
+import com.example.catalog.port.CategoryCatalog;
+import com.example.catalog.port.ProductCatalog;
+import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.service.ElasticsearchProductSearchService;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
@@ -22,9 +22,9 @@ public class DemoDataConfiguration {
 
     @Bean
     CommandLineRunner loadDemoData(
-            CategoryRepository categories,
-            ProductRepository products,
-            ProductSearchAliasRepository searchAliases,
+            CategoryCatalog categories,
+            ProductCatalog products,
+            ProductSearchCatalog searchAliases,
             ElasticsearchProductSearchService elasticsearchSearch) {
         return args -> {
             if (categories.count() != 0) {

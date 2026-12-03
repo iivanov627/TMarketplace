@@ -3,7 +3,7 @@ package com.example.catalog.controller;
 import com.example.catalog.dto.ProductResponse;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
-import com.example.catalog.service.ProductService;
+import com.example.catalog.application.ProductFeatures;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,7 +38,7 @@ import java.util.UUID;
 @Tag(name = "Товары", description = "Публичный каталог товаров")
 public class ProductController {
 
-    private final ProductService productService;
+    private final ProductFeatures productService;
 
     @GetMapping
     @Operation(summary = "Список опубликованных товаров")
@@ -47,6 +47,7 @@ public class ProductController {
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) String attributes,
             @PageableDefault(
                     size = 20,
                     sort = "createdAt",
@@ -64,12 +65,14 @@ public class ProductController {
                 categoryId,
                 minPrice,
                 maxPrice,
+                attributes,
                 pageable
         );
     }
 
     @GetMapping("/{productId}")
     @Operation(summary = "Получить карточку товара по ID")
+    @SecurityRequirement(name = "bearerAuth")
     public ProductResponse getProductCard(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID productId) {
@@ -91,8 +94,15 @@ public class ProductController {
         if (!admin && !sellerId.equals(request.sellerId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Seller can create products only for their own account");
         }
-        ProductDraftRequest ownedRequest = new ProductDraftRequest(sellerId, request.categoryId(), request.name(),
-                request.description(), request.price(), request.stock());
+        ProductDraftRequest ownedRequest = new ProductDraftRequest(
+                sellerId,
+                request.categoryId(),
+                request.name(),
+                request.description(),
+                request.price(),
+                request.stock(),
+                request.attributes());
+
         return productService.createDraft(ownedRequest);
     }
 
@@ -213,7 +223,7 @@ public class ProductController {
     }
 
     @DeleteMapping("/{productId}")
-    @Operation(summary = "Удалить товар навсегда")
+    @Operation(summary = "Удалить товар")
     @SecurityRequirement(name = "bearerAuth")
     public ProductResponse deleteProduct(
             @AuthenticationPrincipal Jwt jwt,

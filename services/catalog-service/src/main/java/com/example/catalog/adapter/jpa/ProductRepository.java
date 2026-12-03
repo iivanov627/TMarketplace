@@ -1,4 +1,4 @@
-package com.example.catalog.repository;
+package com.example.catalog.adapter.jpa;
 
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface ProductRepository extends JpaRepository<Product, UUID> {
+interface ProductRepository extends JpaRepository<Product, UUID> {
 
     @Query("""
             select distinct p from Product p
@@ -33,8 +33,11 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
 
     List<Product> findAllByStatusAndArchivedAtBefore(
             ProductStatus status,
+
             LocalDateTime archivedAt
     );
 
     Optional<Product> findByIdAndSellerId(UUID id, UUID sellerId);
+
+    boolean existsByCategoryId(UUID categoryId);
 }
