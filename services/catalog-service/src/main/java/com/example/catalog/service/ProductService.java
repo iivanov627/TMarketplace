@@ -8,10 +8,11 @@ import com.example.catalog.entity.Category;
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductStatus;
-import com.example.catalog.repository.CategoryRepository;
-import com.example.catalog.repository.ProductRepository;
-import com.example.catalog.repository.ProductSearchAliasRepository;
+import com.example.catalog.port.CategoryCatalog;
+import com.example.catalog.port.ProductCatalog;
+import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,10 +20,18 @@ import org.springframework.web.server.ResponseStatusException;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.time.LocalDateTime;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -30,39 +39,68 @@ public class ProductService {
 
     private static final Logger log = LoggerFactory.getLogger(ProductService.class);
 
-    private final ProductRepository productRepository;
-    private final CategoryRepository categoryRepository;
-    private final ProductSearchAliasRepository searchAliases;
+    private final ProductCatalog products;
+    private final CategoryCatalog categories;
+    private final ProductSearchCatalog searchAliases;
     private final ElasticsearchProductSearchService elasticsearchSearch;
+    private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
-    public List<ProductResponse> getPublishedProducts(
-            String query, UUID categoryId, BigDecimal minPrice, BigDecimal maxPrice) {
-        if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minPrice must be less than or equal to maxPrice");
+    public Page<ProductResponse> getProducts(
+            String query,
+            UUID categoryId,
+            BigDecimal minPrice,
+            BigDecimal maxPrice,
+            String attributes,
+            Pageable pageable
+    ) {
+        if (minPrice != null && maxPrice != null
+                && minPrice.compareTo(maxPrice) > 0) {
+            throw new ResponseStatusException
+                    (HttpStatus.BAD_REQUEST, "minPrice must be less than or equal to maxPrice"
+                    );
         }
 
         String normalizedQuery = normalizeQuery(query);
+
         try {
-            List<ProductSearchDocument> results = elasticsearchSearch.searchPublished(
-                    normalizedQuery, categoryId, minPrice, maxPrice);
-            if (results != null && !results.isEmpty()) {
-                return results.stream().map(this::toResponse).toList();
-            }
+            Page<ProductSearchDocument> results =
+                    elasticsearchSearch.searchPublished(
+                            normalizedQuery,
+                            categoryId,
+                            minPrice,
+                            maxPrice,
+                            attributes,
+                            pageable
+                    );
+            return results.map(this::toResponse);
         } catch (ElasticsearchUnavailableException exception) {
             log.warn("Elasticsearch is unavailable; searching the SQL alias table instead");
         }
 
-        List<ProductSearchAlias> fallbackResults = normalizedQuery == null
-                ? searchAliases.searchWithoutText(ProductStatus.PUBLISHED, categoryId, minPrice, maxPrice)
-                : searchAliases.searchWithText(
-                ProductStatus.PUBLISHED, categoryId, minPrice, maxPrice, normalizedQuery);
-        return fallbackResults.stream().map(this::toResponse).toList();
+        if (attributes != null && !attributes.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Search by attributes is temporarily unavailable"
+            );
+        }
+
+        Page<ProductSearchAlias> fallbackResults =
+                searchAliases.searchProducts(
+                        ProductStatus.PUBLISHED.name(),
+                        categoryId,
+                        minPrice,
+                        maxPrice,
+                        normalizedQuery,
+                        "{}",
+                        pageable
+                );
+        return fallbackResults.map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
     public ProductResponse getProductCard(UUID productId, UUID sellerId, boolean admin) {
-        Product product = productRepository.findById(productId)
+        Product product = products.findById(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (!admin && product.getStatus() != ProductStatus.PUBLISHED) {
@@ -80,7 +118,12 @@ public class ProductService {
         Product product = Product.builder()
                 .sellerId(request.sellerId()).category(category).name(request.name())
                 .description(request.description()).price(request.price()).stock(request.stock())
-                .status(ProductStatus.DRAFT).build();
+                .status(ProductStatus.DRAFT)
+                .attributes(objectMapper.valueToTree(
+                        request.attributes() == null ? Map.of() : request.attributes()
+                ))
+                .build();
+
         return saveAndUpdateSearchAlias(product);
     }
 
@@ -101,6 +144,11 @@ public class ProductService {
         product.setDescription(request.description());
         product.setPrice(request.price());
         product.setStock(request.stock());
+        product.setAttributes(
+                objectMapper.valueToTree(
+                        request.attributes() == null ? Map.of() : request.attributes()
+                )
+        );
         return saveAndUpdateSearchAlias(product);
     }
 
@@ -128,11 +176,25 @@ public class ProductService {
 
     @Transactional
     public ProductResponse approveProduct(UUID producId) {
-        Product product = productRepository.findById(producId)
+        Product product = products.findById(producId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (product.getStatus() != ProductStatus.PENDING_MODERATION) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only products pending moderation can be approved");
+        }
+
+        product.setStatus(ProductStatus.APPROVED);
+        return saveAndUpdateSearchAlias(product);
+    }
+
+    @Transactional
+    public ProductResponse publishProduct(UUID productId, UUID sellerId, boolean admin) {
+        Product product = getProductForActor(productId, sellerId, admin);
+
+        if (product.getStatus() != ProductStatus.APPROVED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Only approved products can be published"
+            );
         }
 
         product.setStatus(ProductStatus.PUBLISHED);
@@ -141,7 +203,7 @@ public class ProductService {
 
     @Transactional
     public ProductResponse rejectProduct(UUID productid) {
-        Product product = productRepository.findById(productid)
+        Product product = products.findById(productid)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (product.getStatus() != ProductStatus.PENDING_MODERATION) {
@@ -185,6 +247,8 @@ public class ProductService {
         }
 
         product.setStatus(ProductStatus.ARCHIVED);
+        product.setArchivedAt(LocalDateTime.now());
+
         return saveAndUpdateSearchAlias(product);
     }
 
@@ -197,7 +261,32 @@ public class ProductService {
         }
 
         product.setStatus(ProductStatus.DRAFT);
+        product.setArchivedAt(null);
+
         return saveAndUpdateSearchAlias(product);
+    }
+
+    @Transactional
+    public void deleteExpiredArchivedProduct(UUID productId) {
+        Product product = products.findById(productId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Product not found"
+                ));
+
+        LocalDateTime expirationDate = LocalDateTime.now().minusDays(30);
+
+        if (product.getStatus() != ProductStatus.ARCHIVED
+                || product.getArchivedAt() == null
+                || product.getArchivedAt().isAfter(expirationDate)) {
+            return;
+        }
+
+        searchAliases.deleteByProductId(productId);
+        elasticsearchSearch.delete(productId);
+        products.delete(product);
+
+        log.info("Product permanently deleted after 30 days in archive: {}", productId);
     }
 
     @Transactional
@@ -214,7 +303,7 @@ public class ProductService {
 
     private ProductResponse saveAndUpdateSearchAlias(Product product) {
         product.attachPriceAndInventory();
-        product = productRepository.save(product);
+        product = products.save(product);
         ProductResponse response = toResponse(product);
         searchAliases.save(ProductSearchAlias.from(product));
         elasticsearchSearch.index(product);
@@ -222,18 +311,18 @@ public class ProductService {
     }
 
     private Category getCategory(UUID categoryId) {
-        return categoryRepository.findById(categoryId)
+        return categories.findById(categoryId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
     }
 
     private Product getSellerProduct(UUID productId, UUID sellerId) {
-        return productRepository.findByIdAndSellerId(productId, sellerId)
+        return products.findByIdAndSellerId(productId, sellerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
     }
 
     private Product getProductForActor(UUID productId, UUID sellerId, boolean admin) {
         if (admin) {
-            return productRepository.findById(productId)
+            return products.findById(productId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
         }
         return getSellerProduct(productId, sellerId);
@@ -246,18 +335,57 @@ public class ProductService {
     }
 
     private ProductResponse toResponse(Product product) {
-        return new ProductResponse(product.getId(), product.getSellerId(), product.getCategory().getId(),
-                product.getName(), product.getDescription(), product.getPrice(), product.getStock(), product.getStatus());
+        return new ProductResponse(
+                product.getId(),
+                product.getSellerId(),
+                product.getCategory().getId(),
+                product.getName(),
+                product.getDescription(),
+                product.getPrice(),
+                product.getStock(),
+                product.getStatus(),
+                product.getAttributes()
+        );
     }
 
     private ProductResponse toResponse(ProductSearchAlias product) {
-        return new ProductResponse(product.getProductId(), product.getSellerId(), product.getCategoryId(),
-                product.getName(), product.getDescription(), product.getPrice(), product.getStock(), product.getStatus());
+        return new ProductResponse(
+                product.getProductId(),
+                product.getSellerId(),
+                product.getCategoryId(),
+                product.getName(),
+                product.getDescription(),
+                product.getPrice(),
+                product.getStock(),
+                product.getStatus(),
+                product.getAttributes()
+        );
     }
 
     private ProductResponse toResponse(ProductSearchDocument product) {
-        return new ProductResponse(product.id(), product.sellerId(), product.categoryId(),
-                product.name(), product.description(), product.price(), product.stock(), product.status());
+        return new ProductResponse(
+                product.id(),
+                product.sellerId(),
+                product.categoryId(),
+                product.name(),
+                product.description(),
+                product.price(),
+                product.stock(),
+                product.status(),
+                product.attributes()
+        );
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional(readOnly = true)
+    public void reindexProductsOnStartup() {
+        List<Product> allProducts = products.findAll();
+
+        log.info("Starting Elasticsearch reindexing. Products found: {}", allProducts.size());
+
+        allProducts.forEach(elasticsearchSearch::index);
+
+        log.info("Elasticsearch reindexing completed");
     }
 
     private String normalizeQuery(String query) {

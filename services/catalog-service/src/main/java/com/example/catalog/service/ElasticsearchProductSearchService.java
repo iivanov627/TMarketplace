@@ -1,20 +1,31 @@
 package com.example.catalog.service;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
+import com.example.catalog.entity.Product;
+import com.example.catalog.entity.ProductStatus;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import com.example.catalog.entity.Product;
-import com.example.catalog.entity.ProductSearchDocument;
-import com.example.catalog.entity.ProductStatus;
+import co.elastic.clients.util.NamedValue;
+import co.elastic.clients.elasticsearch._types.mapping.DynamicTemplate;
+
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import co.elastic.clients.elasticsearch._types.SortOrder;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -48,8 +59,14 @@ public class ElasticsearchProductSearchService {
     }
 
     @CircuitBreaker(name = "elasticsearch", fallbackMethod = "fallbackSearch")
-    public List<ProductSearchDocument> searchPublished(
-            String text, UUID categoryId, BigDecimal minPrice, BigDecimal maxPrice) {
+    public Page<ProductSearchDocument> searchPublished(
+            String text,
+            UUID categoryId,
+            BigDecimal minPrice,
+            BigDecimal maxPrice,
+            String attributes,
+            Pageable pageable
+    ) {
         Query query = Query.of(q -> q.bool(bool -> {
             if (text == null || text.isBlank()) {
                 bool.must(m -> m.matchAll(matchAll -> matchAll));
@@ -68,29 +85,65 @@ public class ElasticsearchProductSearchService {
             if (maxPrice != null) {
                 bool.filter(f -> f.range(r -> r.number(n -> n.field("price").lte(maxPrice.doubleValue()))));
             }
+            if (attributes != null && !attributes.isBlank()) {
+                bool.filter(f -> f.queryString(qs -> qs
+                        .query("*" + attributes.trim() + "*")
+                        .fields("attributes.*")
+                ));
+            }
             return bool;
         }));
 
         try {
             SearchResponse<ProductSearchDocument> response = client.search(s -> s
-                    .index(indexName)
-                    .size(30)
-                    .query(query), ProductSearchDocument.class);
-            return response.hits().hits().stream()
+                            .index(indexName)
+                            .from(Math.toIntExact(pageable.getOffset()))
+                            .size(pageable.getPageSize())
+                            .trackTotalHits(t -> t.enabled(true))
+                            .sort(sort -> sort.field(f -> f
+                                    .field("createdAt")
+                                    .order(SortOrder.Desc)))
+                            .query(query),
+                    ProductSearchDocument.class);
+
+            List<ProductSearchDocument> content = response.hits().hits().stream()
                     .map(hit -> hit.source())
                     .filter(Objects::nonNull)
                     .toList();
+
+            long total = response.hits().total() != null
+                    ? response.hits().total().value()
+                    : content.size();
+
+            return new PageImpl<>(content, pageable, total);
+
         } catch (IOException | RuntimeException exception) {
             throw new ElasticsearchUnavailableException(exception);
         }
     }
 
-    public List<ProductSearchDocument> fallbackSearch(
-            String text, UUID categoryId, BigDecimal minPrice, BigDecimal maxPrice, Throwable t) {
-
-        log.warn("Elasticsearch CircuitBreaker is OPEN. Reason: {}", t.getMessage());
-
+    public Page<ProductSearchDocument> fallbackSearch(
+            String text,
+            UUID categoryId,
+            BigDecimal minPrice,
+            BigDecimal maxPrice,
+            String attributes,
+            Pageable pageable,
+            Throwable t
+    ) {
+        log.warn("Elasticsearch is unavailable", t);
         throw new ElasticsearchUnavailableException(t);
+    }
+
+    public void delete(UUID productId) {
+        try {
+            client.delete(d -> d
+                    .index(indexName)
+                    .id(productId.toString())
+            );
+        } catch (IOException | RuntimeException exception) {
+            throw new ElasticsearchUnavailableException(exception);
+        }
     }
 
     public void index(Product product) {
@@ -117,6 +170,16 @@ public class ElasticsearchProductSearchService {
                 CreateIndexRequest request = CreateIndexRequest.of(create -> create
                         .index(indexName)
                         .mappings(mapping -> mapping
+                                .dynamicTemplates(
+                                        new NamedValue<>(
+                                                "attributes_strings",
+                                                DynamicTemplate.of(t -> t
+                                                        .pathMatch("attributes.*")
+                                                        .matchMappingType("string")
+                                                        .mapping(m -> m.keyword(k -> k))
+                                                )
+                                        )
+                                )
                                 .properties("id", p -> p.keyword(k -> k))
                                 .properties("sellerId", p -> p.keyword(k -> k))
                                 .properties("categoryId", p -> p.keyword(k -> k))
@@ -125,7 +188,9 @@ public class ElasticsearchProductSearchService {
                                 .properties("price", p -> p.double_(d -> d))
                                 .properties("stock", p -> p.integer(i -> i))
                                 .properties("status", p -> p.keyword(k -> k))
-                                .properties("createdAt", p -> p.date(d -> d))));
+                                .properties("createdAt", p -> p.date(d -> d))
+                                .properties("attributes", p -> p.object(o -> o.enabled(true)))
+                        ));
                 client.indices().create(request);
                 log.info("Created Elasticsearch index: {}", indexName);
             }

@@ -10,6 +10,10 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -52,6 +56,10 @@ public class ProductSearchAlias {
     @Column(nullable = false)
     private Instant createdAt;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private JsonNode attributes;
+
     public static ProductSearchAlias from(Product product) {
         return ProductSearchAlias.builder()
                 .productId(product.getId())
@@ -63,6 +71,11 @@ public class ProductSearchAlias {
                 .stock(product.getStock())
                 .status(product.getStatus())
                 .createdAt(product.getCreatedAt())
+                .attributes(
+                product.getAttributes() == null
+                        ? JsonNodeFactory.instance.objectNode()
+                        : product.getAttributes()
+                )
                 .build();
     }
 }
