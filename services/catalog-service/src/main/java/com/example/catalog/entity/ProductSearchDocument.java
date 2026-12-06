@@ -10,7 +10,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-@Document(indexName = "${catalog.search.index:products}", createIndex = false)
+@Document(indexName = "${catalog.search.index:products_substring_v1}", createIndex = false)
 public record ProductSearchDocument(
         @Id UUID id,
 
@@ -36,9 +36,8 @@ public record ProductSearchDocument(
         ProductStatus status,
 
         @Field(type = FieldType.Date)
-        String createdAt,
+        Instant createdAt,
 
-        @Field(type = FieldType.Object)
         JsonNode attributes
 ) {
 
@@ -52,10 +51,7 @@ public record ProductSearchDocument(
                 product.getPrice(),
                 product.getStock(),
                 product.getStatus(),
-
-                product.getCreatedAt() != null
-                    ? product.getCreatedAt().toString()
-                    : null,
+                product.getCreatedAt(),
                 product.getAttributes()
         );
     }
