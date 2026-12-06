@@ -91,6 +91,15 @@ public class CategoryController {
         return categoryService.getCategoriesByAttribute(name);
     }
 
+    @GetMapping("/{categoryId}/filters")
+    @Operation(summary = "Получить доступные фильтры категории",
+            description = "Возвращает характеристики и реальные значения опубликованных товаров")
+    public CategoryFiltersResponse getCategoryFilters(
+            @PathVariable UUID categoryId
+    ) {
+        return categoryService.getCategoryFilters(categoryId);
+    }
+
     private void checkAdmin(Jwt jwt) {
         if (jwt == null
                 || jwt.getClaimAsStringList("roles") == null

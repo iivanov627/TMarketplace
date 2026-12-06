@@ -4,7 +4,11 @@ import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
 import com.example.catalog.entity.Product;
 import com.example.catalog.entity.ProductStatus;
+import com.example.catalog.dto.AttributeFilterResponse;
+import com.example.catalog.dto.CategoryAttribute;
+import com.example.catalog.enums.AttributeType;
 
+import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -41,6 +45,7 @@ import java.util.UUID;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.Map;
 
 @Service
@@ -147,8 +152,18 @@ public class ElasticsearchProductSearchService {
     public void init() {
         try {
             ensureIndex();
+            log.info("Elasticsearch index '{}' initialized successfully", indexName);
         } catch (Exception e) {
-            log.warn("Failed to initialize Elasticsearch index on startup: {}", e.getMessage());
+            log.error(
+                    "Failed to initialize Elasticsearch index '{}'. Catalog service cannot start.",
+                    indexName,
+                    e
+            );
+
+            throw new IllegalStateException(
+                    "Failed to initialize Elasticsearch index: " + indexName,
+                    e
+            );
         }
     }
 
@@ -295,15 +310,23 @@ public class ElasticsearchProductSearchService {
         }
 
         synchronized (this) {
-            if (indexInitialized.get()) return;
+            if (indexInitialized.get()) {
+                return;
+            }
 
             if (!client.indices().exists(e -> e.index(indexName)).value()) {
                 CreateIndexRequest request = CreateIndexRequest.of(create -> create
                         .index(indexName)
-                        .withJson(new StringReader(PRODUCT_INDEX_DEFINITION)));
+                        .withJson(new StringReader(PRODUCT_INDEX_DEFINITION))
+                );
+
                 client.indices().create(request);
-                log.info("Created Elasticsearch index with substring analyzer: {}", indexName);
+
+                log.info("Created Elasticsearch index: {}", indexName);
+            } else {
+                log.info("Elasticsearch index already exists: {}", indexName);
             }
+
             indexInitialized.set(true);
         }
     }
@@ -382,6 +405,158 @@ public class ElasticsearchProductSearchService {
         return value.isTextual()
                 ? "attributes." + name + ".keyword"
                 : "attributes." + name;
+    }
+
+    public List<AttributeFilterResponse> getCategoryFilters(
+            List<UUID> categoryIds,
+            List<CategoryAttribute> attributes
+    ) {
+        if (attributes == null || attributes.isEmpty()) {
+            return List.of();
+        }
+
+        if (categoryIds == null || categoryIds.isEmpty()) {
+            return attributes.stream()
+                    .map(attribute -> new AttributeFilterResponse(
+                            attribute.name(),
+                            attribute.type(),
+                            attribute.options(),
+                            isStringType(attribute.type()) ? List.of() : null,
+                            null,
+                            null
+                    ))
+                    .toList();
+        }
+
+        Map<String, String> aggregationNames = new HashMap<>();
+
+        SearchResponse<Void> searchResponse;
+
+        try {
+            searchResponse = client.search(s -> {
+                s.index(indexName)
+                        .size(0)
+                        .query(q -> q.bool(b -> b
+                                .filter(f -> f.term(t -> t
+                                        .field("status")
+                                        .value(ProductStatus.PUBLISHED.name())
+                                ))
+                                .filter(f -> f.terms(t -> t
+                                        .field("categoryId")
+                                        .terms(v -> v.value(categoryIds.stream()
+                                                .map(id -> FieldValue.of(id.toString()))
+                                                .toList())
+                                        )
+                                ))
+                        ));
+
+                for (int i = 0; i < attributes.size(); i++) {
+                    CategoryAttribute attribute = attributes.get(i);
+                    String aggregationName = "attribute_" + i;
+
+                    aggregationNames.put(attribute.name(), aggregationName);
+
+                    switch (attribute.type()) {
+                        case STRING, ENUM -> s.aggregations(
+                                aggregationName,
+                                a -> a.terms(t -> t
+                                        .field("attributes." + attribute.name() + ".keyword")
+                                        .size(1000)
+                                )
+                        );
+
+                        case NUMBER, INTEGER -> {
+                            String field = "attributes." + attribute.name();
+
+                            s.aggregations(
+                                    aggregationName + "_min",
+                                    a -> a.min(m -> m.field(field))
+                            );
+
+                            s.aggregations(
+                                    aggregationName + "_max",
+                                    a -> a.max(m -> m.field(field))
+                            );
+                        }
+
+                        case BOOLEAN -> {
+                        }
+                    }
+                }
+
+                return s;
+            }, Void.class);
+
+        } catch (IOException | RuntimeException exception) {
+            throw new ElasticsearchUnavailableException(exception);
+        }
+
+        Map<String, Aggregate> aggregations = searchResponse.aggregations();
+
+
+        return attributes.stream()
+                .map(attribute -> {
+                    String aggregationName = aggregationNames.get(attribute.name());
+
+                    if (isStringType(attribute.type())) {
+                        Aggregate aggregate = aggregations.get(aggregationName);
+
+                        List<String> values = aggregate == null
+                                ? List.of()
+                                : aggregate.sterms().buckets().array().stream()
+                                .map(bucket -> bucket.key().stringValue())
+                                .toList();
+
+                        return new AttributeFilterResponse(
+                                attribute.name(),
+                                attribute.type(),
+                                attribute.options(),
+                                values,
+                                null,
+                                null
+                        );
+                    }
+
+                    if (attribute.type() == AttributeType.NUMBER
+                            || attribute.type() == AttributeType.INTEGER) {
+
+                        Aggregate minAggregate =
+                                aggregations.get(aggregationName + "_min");
+                        Aggregate maxAggregate =
+                                aggregations.get(aggregationName + "_max");
+
+                        double min = minAggregate == null
+                                ? Double.NaN
+                                : minAggregate.min().value();
+
+                        double max = maxAggregate == null
+                                ? Double.NaN
+                                : maxAggregate.max().value();
+
+                        return new AttributeFilterResponse(
+                                attribute.name(),
+                                attribute.type(),
+                                attribute.options(),
+                                null,
+                                Double.isNaN(min) ? null : BigDecimal.valueOf(min),
+                                Double.isNaN(max) ? null : BigDecimal.valueOf(max)
+                        );
+                    }
+
+                    return new AttributeFilterResponse(
+                            attribute.name(),
+                            attribute.type(),
+                            attribute.options(),
+                            null,
+                            null,
+                            null
+                    );
+                })
+                .toList();
+    }
+
+    private boolean isStringType(AttributeType type) {
+        return type == AttributeType.STRING || type == AttributeType.ENUM;
     }
 
     private FieldValue toFieldValue(JsonNode value) {
