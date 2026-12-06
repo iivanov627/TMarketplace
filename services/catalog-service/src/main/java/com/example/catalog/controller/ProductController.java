@@ -26,11 +26,13 @@ import org.springframework.web.server.ResponseStatusException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.web.PageableDefault;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.List;
+
 
 @RestController
 @RequestMapping("/api/products")
@@ -48,18 +50,72 @@ public class ProductController {
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false) String attributes,
-            @PageableDefault(
-                    size = 20,
-                    sort = "createdAt",
-                    direction = Sort.Direction.DESC
-            ) Pageable pageable
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String sort
     ) {
-        if (pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+        if (page < 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Page must not be negative"
+            );
+        }
+
+        if (size < 1 || size > 100) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Page size must be between 1 and 100"
             );
         }
+
+        Sort sorting = Sort.by(
+                Sort.Direction.DESC,
+                "createdAt"
+        );
+
+        if (sort != null && !sort.isBlank()) {
+            String normalizedSort = sort
+                    .replace("[", "")
+                    .replace("]", "")
+                    .replace("\"", "")
+                    .trim();
+
+            String[] parts = normalizedSort.split(",");
+
+            if (parts.length < 1 || parts.length > 2) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid sort format. Expected: field,direction"
+                );
+            }
+
+            String property = parts[0].trim();
+
+            Sort.Direction direction;
+
+            try {
+                direction = parts.length == 2
+                        ? Sort.Direction.fromString(parts[1].trim())
+                        : Sort.Direction.ASC;
+            } catch (IllegalArgumentException exception) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid sort direction"
+                );
+            }
+
+            if (!List.of("price", "createdAt", "name").contains(property)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Unsupported sort field: " + property
+                );
+            }
+
+            sorting = Sort.by(direction, property);
+        }
+
+        Pageable pageable = PageRequest.of(page, size, sorting);
+
         return productService.getProducts(
                 q,
                 categoryId,
@@ -119,7 +175,7 @@ public class ProductController {
     }
 
     @PatchMapping("/{productId}/price-stock")
-    @Operation(summary = "Изменить цену и остаток черновика")
+    @Operation(summary = "Изменить цену и остаток товара")
     @SecurityRequirement(name = "bearerAuth")
     public ProductResponse updatePriceAndStock(
             @AuthenticationPrincipal Jwt jwt,
@@ -239,7 +295,8 @@ public class ProductController {
     }
 
     private boolean isAdmin(Jwt jwt) {
-        return jwt.getClaimAsStringList("roles") != null
+        return jwt != null
+                && jwt.getClaimAsStringList("roles") != null
                 && jwt.getClaimAsStringList("roles").contains("ADMIN");
     }
 
