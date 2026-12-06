@@ -20,14 +20,8 @@ export const productApi = {
     if (params.minPrice !== undefined) cleanParams.minPrice = params.minPrice;
     if (params.maxPrice !== undefined) cleanParams.maxPrice = params.maxPrice;
     if (params.sort) cleanParams.sort = params.sort;
-    /*if (params.attributes && Object.keys(params.attributes).length > 0) {
-      cleanParams.attributes = JSON.stringify(params.attributes);
-    }*/
-
     if (params.attributes && Object.keys(params.attributes).length > 0) {
-      cleanParams.attributes = Object.values(params.attributes)
-        .map((v) => String(v))
-        .join(' ');
+      cleanParams.attributes = JSON.stringify(params.attributes);
     }
 
     const { data } = await apiClient.get<PageResponse<Product>>('/products', {

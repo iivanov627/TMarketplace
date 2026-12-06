@@ -179,20 +179,36 @@ function AttributeField({
 
   // ENUM — значения заданы в категории, свободный ввод запрещён
   if (attr.type === 'ENUM') {
-  if (!attr.options?.length) return null;
+    if (!attr.options?.length) return null;
+
+    // Приводим options и текущие выбранные значения к строкам для Mantine MultiSelect
+    const stringOptions = attr.options.map(String);
+    const selectedStrings = (value ?? []).map(String);
+
     return (
       <MultiSelect
         label={label}
-        placeholder={(value?.length ?? 0) > 0 ? '' : 'Любой'}
+        placeholder={selectedStrings.length > 0 ? '' : 'Любой'}
         clearable
         searchable
         comboboxProps={{ withinPortal: false }}
-        data={attr.options}
-        value={(value ?? []).filter((v): v is string => typeof v === 'string')}
-        onChange={(vals) => onChange(vals.length ? vals : undefined)}
+        data={stringOptions}
+        value={selectedStrings}
+        onChange={(vals) => {
+          if (!vals.length) {
+            onChange(undefined);
+            return;
+          }
+          const restored = vals.map((strVal) => {
+            const original = attr.options?.find((opt) => String(opt) === strVal);
+            return original !== undefined ? original : strVal;
+          });
+          onChange(restored);
+        }}
       />
     );
   }
+
 
   if (attr.type === 'BOOLEAN') {
     return (
@@ -222,15 +238,19 @@ function AttributeField({
   // STRING — только значения, найденные среди товаров
   if (attr.type === 'STRING') {
     if (!options?.length) return null;
+
+    const stringOptions = options.map(String);
+    const selectedStrings = (value ?? []).map(String);
+
     return (
       <MultiSelect
         label={label}
-        placeholder="Любой"
+        placeholder={selectedStrings.length > 0 ? '' : 'Любой'}
         clearable
         searchable
         comboboxProps={{ withinPortal: false }}
-        data={options}
-        value={(value ?? []).filter((v): v is string => typeof v === 'string')}
+        data={stringOptions}
+        value={selectedStrings}
         onChange={(vals) => onChange(vals.length ? vals : undefined)}
       />
     );
@@ -281,17 +301,10 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
 
   const selectedCategory = categories.find((c) => c.id === categoryId);
 
-  const allAttributes = useMemo(() => {
-  const byName = new Map<string, CategoryAttribute>();
-    for (const cat of categories) {
-      for (const attr of cat.attributes ?? []) {
-        if (!byName.has(attr.name)) byName.set(attr.name, attr);
-      }
-    }
-    return Array.from(byName.values());
-  }, [categories]);
+  const categoryAttributes = Array.isArray(selectedCategory?.attributes)
+    ? selectedCategory.attributes
+    : [];
 
-  const categoryAttributes = selectedCategory?.attributes ?? allAttributes;
 
   const invalidRange = min !== '' && max !== '' && min > max;
 
@@ -309,6 +322,8 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
   };
 
   //Исправить потом
+  
+
   const { data: productsData } = useProducts({
     categoryId: selectedCategory?.id,
     size: 100,
