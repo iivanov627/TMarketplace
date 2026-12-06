@@ -7,7 +7,7 @@ import {
   Stack,
 } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
-import { useState } from "react";
+import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import {
@@ -15,18 +15,14 @@ import {
   ProductCardSkeleton,
   useProducts,
 } from "../../../entities/product";
+import { useViewer } from "../../../entities/session";
 import { ROUTES } from "../../../shared/config/routes";
 import { getErrorMessage } from "../../../shared/lib/errors/getErrorMessage";
 import { EmptyState, ErrorState } from "../../../shared/ui";
-
-import { CatalogFilters } from "./CatalogFilters";
-import { useCatalogParams } from "../model/useCatalogParams";
 import { PAGE_SIZE } from "../model/constants";
+import { useCatalogParams } from "../model/useCatalogParams";
+import { CatalogFilters } from "./CatalogFilters";
 
-import { notifications } from "@mantine/notifications";
-import { useViewer } from "../../../entities/session";
-
-// Адаптивная сетка: 2 колонки на телефоне, 3 на планшете, 4 на десктопе
 const GRID_COLS = { base: 2, sm: 3, md: 4 };
 
 export function CatalogPage() {
@@ -40,53 +36,54 @@ export function CatalogPage() {
   const canBuy = viewer.role === "guest" || viewer.role === "buyer";
 
   const { params, update, reset } = useCatalogParams();
-  // Ключ нужен, чтобы при нажатии «Сбросить фильтры» внутренние поля ввода в CatalogFilters тоже очистились
-  const [filtersKey, setFiltersKey] = useState(0);
 
   const { data, isPending, isError, error, refetch, isPlaceholderData } =
     useProducts({
       q: params.q || undefined,
+      categoryId: params.categoryId,
       minPrice: params.minPrice,
       maxPrice: params.maxPrice,
-      page: params.page,
+      attributes: params.attributes,
+      sort: params.sort,
+      page: params.page - 1,
       size: PAGE_SIZE,
     });
 
+  const products = data?.content ?? [];
+  const totalPages = data?.totalPages ?? 0;
+
+  useEffect(() => {
+    if (totalPages > 0 && params.page > totalPages) {
+      update({ page: totalPages });
+    }
+  }, [totalPages, params.page, update]);
+
   const hasFilters =
     Boolean(params.q) ||
+    Boolean(params.categoryId) ||
     params.minPrice !== undefined ||
-    params.maxPrice !== undefined;
-
-  const handleReset = () => {
-    reset();
-    setFiltersKey((prev) => prev + 1);
-  };
+    params.maxPrice !== undefined ||
+    Boolean(params.attributes);
 
   const handlePage = (page: number) => {
     update({ page }, { push: true });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleAddToCart = (productId: string) => {
+  const handleAddToCart = (_productId: string) => {
     if (isGuest) {
       navigate(ROUTES.LOGIN, { state: { from: location } });
       return;
     }
-    notifications.show({
-      title: "Добавлено в корзину",
-      message: `Товар (ID: ${productId.slice(0, 8)}...) готов к заказу`,
-      color: "green",
-    });
   };
 
   return (
     <Stack gap="md">
-      <CatalogFilters key={filtersKey} value={params} onChange={update} />
+      <CatalogFilters value={params} onChange={update} />
 
-      {/* Показываем верхнюю кнопку сброса только если есть товары (чтобы не дублировать кнопку из EmptyState) */}
-      {hasFilters && data && data.items.length > 0 && (
+      {hasFilters && (
         <Group justify="flex-end">
-          <Button variant="subtle" size="compact-sm" onClick={handleReset}>
+          <Button variant="subtle" size="compact-sm" onClick={reset}>
             Сбросить фильтры
           </Button>
         </Group>
@@ -109,7 +106,7 @@ export function CatalogPage() {
             </Box>
           ))}
         </SimpleGrid>
-      ) : data.items.length === 0 ? (
+      ) : products.length === 0 ? (
         <EmptyState
           message={
             hasFilters
@@ -117,7 +114,7 @@ export function CatalogPage() {
               : "В каталоге пока нет товаров"
           }
           actionLabel={hasFilters ? "Сбросить фильтры" : undefined}
-          onAction={hasFilters ? handleReset : undefined}
+          onAction={hasFilters ? reset : undefined}
         />
       ) : (
         <>
@@ -130,7 +127,7 @@ export function CatalogPage() {
               spacing={{ base: 8, sm: "sm" }}
               verticalSpacing={{ base: 8, sm: "sm" }}
             >
-              {data.items.map((product) => (
+              {products.map((product) => (
                 <Box key={product.id} style={{ minWidth: 0 }}>
                   <ProductCard
                     product={product}
@@ -152,10 +149,10 @@ export function CatalogPage() {
             </SimpleGrid>
           </Box>
 
-          {data.totalPages > 1 && (
+          {totalPages > 1 && (
             <Group justify="center">
               <Pagination
-                total={data.totalPages}
+                total={totalPages}
                 value={params.page}
                 onChange={handlePage}
                 radius="md"

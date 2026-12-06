@@ -5,6 +5,10 @@ export type {
   Product,
   ProductsFilterParams,
   ProductStatus,
+  AttributeType,
+  CategoryAttribute,
+  AttributeValue,
+  AttributeFilterValues
 } from './model/types';
 export {
   categoriesQuery,

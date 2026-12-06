@@ -5,7 +5,9 @@ import { productApi } from './productApi';
 
 export const productKeys = {
   all: ['products'] as const,
-  list: (params: ProductsFilterParams) => [...productKeys.all, 'list', params] as const,
+  lists: () => [...productKeys.all, 'list'] as const,
+  list: (params: ProductsFilterParams) => [...productKeys.lists(), params] as const,
+  detail: (id: string) => [...productKeys.all, 'detail', id] as const,
 };
 
 export const productListQuery = (params: ProductsFilterParams) =>
@@ -22,7 +24,7 @@ export const useProducts = (params: ProductsFilterParams) => {
 
 export const productDetailsQuery = (id: string) =>
   queryOptions({
-    queryKey: [...productKeys.all, 'details', id] as const,
+    queryKey: productKeys.detail(id),
     queryFn: ({ signal }) => productApi.getProductById(id, signal),
     enabled: Boolean(id),
     staleTime: 60_000,
@@ -32,9 +34,15 @@ export const useProduct = (id: string) => {
   return useQuery(productDetailsQuery(id));
 };
 
+export const categoryKeys = {
+  all: ['categories'] as const,
+  flat: () => [...categoryKeys.all, 'flat'] as const,
+  tree: () => [...categoryKeys.all, 'tree'] as const,
+};
+
 export const categoriesQuery = () =>
   queryOptions({
-    queryKey: ['categories'] as const,
+    queryKey: categoryKeys.flat(),
     queryFn: ({ signal }) => productApi.getCategories(signal),
     staleTime: 5 * 60 * 1000,
   });
@@ -45,7 +53,7 @@ export const useCategories = () => {
 
 export const categoryTreeQuery = () =>
   queryOptions({
-    queryKey: ['categories', 'tree'] as const,
+    queryKey: categoryKeys.tree(),
     queryFn: ({ signal }) => productApi.getCategoryTree(signal),
     staleTime: 5 * 60 * 1000,
   });

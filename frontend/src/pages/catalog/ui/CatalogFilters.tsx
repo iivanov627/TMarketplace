@@ -1,78 +1,96 @@
-import { Group, NumberInput, Stack, Text } from '@mantine/core';
-import { useDebouncedCallback } from '@mantine/hooks';
-import { useState, useEffect } from 'react';
+import { CloseButton, Group, Select, Stack } from '@mantine/core';
+import { IconArrowsSort } from '@tabler/icons-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { SearchInput } from '../../../shared/ui';
-
-export interface CatalogFiltersValue {
-  q: string;
-  minPrice?: number;
-  maxPrice?: number;
-}
+import { type CatalogParams } from '../model/useCatalogParams';
+import { FiltersDrawerButton } from './FiltersDrawerButton';
+import { DEFAULT_SORT } from '../model/constants';
 
 interface Props {
-  value: CatalogFiltersValue;
-  onChange: (patch: Partial<CatalogFiltersValue>) => void;
+  value: CatalogParams;
+  onChange: (patch: Partial<CatalogParams>) => void;
 }
 
-const toNumber = (v: number | string) => (typeof v === 'number' && !Number.isNaN(v) ? v : undefined);
+const SORT_OPTIONS = [
+  { value: DEFAULT_SORT, label: 'Новинки' },
+  { value: 'price,asc', label: 'Дешевле' },
+  { value: 'price,desc', label: 'Дороже' },
+];
 
 export function CatalogFilters({ value, onChange }: Props) {
   const [q, setQ] = useState(value.q);
-  const [min, setMin] = useState<number | ''>(value.minPrice ?? '');
-  const [max, setMax] = useState<number | ''>(value.maxPrice ?? '');
+  const committed = useRef(value.q);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const invalidRange = min !== '' && max !== '' && min > max;
-  const commit = useDebouncedCallback((patch: Partial<CatalogFiltersValue>) => onChange(patch), 400);
+  const cancelPending = () => clearTimeout(timer.current);
+
+  useEffect(() => cancelPending, []);
 
   useEffect(() => {
-    setQ(value.q);
-    setMin(value.minPrice ?? '');
-    setMax(value.maxPrice ?? '');
-  }, [value.q, value.minPrice, value.maxPrice]);
+    if (value.q !== committed.current) {
+      committed.current = value.q;
+      setQ(value.q);
+    }
+  }, [value.q]);
+
+  const handleSearch = (next: string) => {
+    setQ(next);
+    cancelPending();
+    timer.current = setTimeout(() => {
+      const trimmed = next.trim();
+      committed.current = trimmed;
+      onChange({ q: trimmed });
+    }, 400);
+  };
+
+  const handleResetSearch = () => {
+    cancelPending();
+    committed.current = '';
+    setQ('');
+    onChange({ q: '' });
+  };
 
   return (
-    <Stack gap="sm">
-
+    <Stack gap="xs">
       <SearchInput
         placeholder="Найти товар"
         value={q}
-        onChange={(event) => {
-          const next = event.currentTarget.value;
-          setQ(next);
-          commit({ q: next.trim() });
-        }}
+        rightSection={
+          q ? (
+            <CloseButton
+              size="sm"
+              aria-label="Сбросить поиск"
+              onClick={handleResetSearch}
+            />
+          ) : null
+        }
+        onChange={(event) => handleSearch(event.currentTarget.value)}
       />
 
-      <Stack gap={6}>
-        <Text size="xs" c="dimmed">Цена, бонусы</Text>
-        <Group grow gap="sm" align="flex-start">
-          <NumberInput
-            placeholder="От"
-            value={min}
-            error={invalidRange ? 'Неверный диапазон цен' : undefined}
-            onChange={(next) => {
-              const num = toNumber(next);
-              setMin(num ?? '');
-              if (num === undefined || max === '' || num <= max) {
-                commit({ minPrice: num });
-              }
-            }}
-          />
-          <NumberInput
-            placeholder="До"
-            value={max}
-            error={invalidRange}
-            onChange={(next) => {
-              const num = toNumber(next);
-              setMax(num ?? '');
-              if (num === undefined || min === '' || min <= num) {
-                commit({ maxPrice: num });
-              }
-            }}
-          />
-        </Group>
-      </Stack>
+      <Group grow gap="xs" wrap="nowrap">
+        <Select
+          size="sm"
+          radius="md"
+          leftSection={<IconArrowsSort size={16} />}
+          rightSection={null}
+          rightSectionWidth={12}
+          data={SORT_OPTIONS}
+          value={value.sort ?? DEFAULT_SORT}
+          onChange={(sort) =>
+            onChange({ sort: !sort || sort === DEFAULT_SORT ? undefined : sort })
+          }
+          allowDeselect={false}
+          styles={{
+            input: {
+              fontWeight: 400,
+              color: 'var(--mantine-color-text)',
+            },
+          }}
+        />
+
+        <FiltersDrawerButton value={value} onChange={onChange} />
+      </Group>
     </Stack>
   );
 }

@@ -8,6 +8,9 @@ export type ProductStatus =
   | 'DELETED'
   | 'APPROVED';
 
+export type AttributeValue = string | number | boolean;
+export type AttributeFilterValues = Record<string, AttributeValue[]>;
+
 export interface Product {
   id: string;
   sellerId: string;
@@ -17,14 +20,25 @@ export interface Product {
   price: number;
   stock: number;
   status: ProductStatus;
-  attributes?: Record<string, string | number | boolean>;
+  attributes?: Record<string, AttributeValue | null>;
   imageUrl?: string; 
+}
+
+export type AttributeType = 'STRING' | 'NUMBER' | 'INTEGER' | 'BOOLEAN' | 'ENUM';
+
+export interface CategoryAttribute {
+  name: string;
+  type: AttributeType;
+  required?: boolean;
+  unit?: string;
+  options?: string[];
 }
 
 export interface Category {
   id: string;
   name: string;
   parentId?: string;
+  attributes?: CategoryAttribute[];
 }
 
 export interface CategoryTreeNode extends Category {
@@ -36,6 +50,7 @@ export interface ProductsFilterParams {
   categoryId?: string;
   minPrice?: number;
   maxPrice?: number;
+  attributes?: AttributeFilterValues;
   page?: number;
   size?: number;
   sort?: string;
@@ -50,4 +65,11 @@ export interface PageResponse<T> {
   first: boolean;
   last: boolean;
   empty: boolean;
+  numberOfElements?: number;
+  pageable?: unknown;
+  sort?: unknown;
 }
+
+
+
+
