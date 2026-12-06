@@ -18,10 +18,9 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -31,6 +30,8 @@ import org.springframework.data.domain.Pageable;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.SortOptions;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
@@ -39,6 +40,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -159,8 +161,7 @@ public class ElasticsearchProductSearchService {
             String attributes,
             Pageable pageable
     ) {
-        Map<String, JsonNode> attributeFilters = parseAttributes(attributes);
-
+        Map<String, List<JsonNode>> attributeFilters = parseAttributes(attributes);
         Query query = Query.of(q -> q.bool(bool -> {
             if (text == null || text.isBlank()) {
                 bool.must(m -> m.matchAll(matchAll -> matchAll));
@@ -196,12 +197,27 @@ public class ElasticsearchProductSearchService {
                         .field("price")
                         .lte(maxPrice.doubleValue()))));
             }
-            attributeFilters.forEach((name, value) ->
-                    bool.filter(f -> f.term(t -> t
-                            .field(attributeField(name, value))
-                            .value(toFieldValue(value))))
-            );
+            for (Map.Entry<String, List<JsonNode>> entry : attributeFilters.entrySet()) {
 
+                List<Query> valueQueries = entry.getValue()
+                        .stream()
+                        .map(value -> Query.of(attributeQuery -> attributeQuery
+                                .term(term -> term
+                                        .field(attributeField(entry.getKey(), value))
+                                        .value(toFieldValue(value))
+                                )
+                        ))
+                        .toList();
+
+                Query attributeQuery = Query.of(groupQuery -> groupQuery
+                        .bool(attributeBool -> attributeBool
+                                .should(valueQueries)
+                                .minimumShouldMatch("1")
+                        )
+                );
+
+                bool.filter(attributeQuery);
+            }
             return bool;
         }));
 
@@ -292,7 +308,7 @@ public class ElasticsearchProductSearchService {
         }
     }
 
-    private Map<String, JsonNode> parseAttributes(String attributes) {
+    private Map<String, List<JsonNode>> parseAttributes(String attributes) {
         if (attributes == null || attributes.isBlank()) {
             return Map.of();
         }
@@ -300,37 +316,64 @@ public class ElasticsearchProductSearchService {
         try {
             JsonNode root = objectMapper.readTree(attributes);
 
-            if (root == null || !root.isObject()) {
+            if (!root.isObject()) {
                 throw new IllegalArgumentException(
                         "Attributes must be a JSON object"
                 );
             }
 
-            Map<String, JsonNode> result = new java.util.LinkedHashMap<>();
+            Map<String, List<JsonNode>> result = new LinkedHashMap<>();
 
             Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
 
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> entry = fields.next();
 
-                if (entry.getKey().isBlank()
-                        || entry.getValue() == null
-                        || entry.getValue().isNull()
-                        || entry.getValue().isContainerNode()) {
+                String name = entry.getKey();
+                JsonNode value = entry.getValue();
+
+                if (name.isBlank()) {
                     throw new IllegalArgumentException(
-                            "Attribute names and values must be non-empty scalar values"
+                            "Attribute name must not be blank"
                     );
                 }
 
-                result.put(entry.getKey(), entry.getValue());
+                if (value == null || value.isNull()) {
+                    throw new IllegalArgumentException(
+                            "Attribute value must not be null: " + name
+                    );
+                }
+
+                List<JsonNode> values = new ArrayList<>();
+
+                if (value.isArray()) {
+                    value.forEach(values::add);
+                } else {
+                    values.add(value);
+                }
+
+                if (values.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Attribute values must not be empty: " + name
+                    );
+                }
+
+                for (JsonNode item : values) {
+                    if (item == null || item.isNull() || !item.isValueNode()) {
+                        throw new IllegalArgumentException(
+                                "Attribute values must be non-null scalar values: " + name
+                        );
+                    }
+                }
+
+                result.put(name, values.stream().distinct().toList());
             }
 
             return result;
 
-        } catch (IOException exception) {
+        } catch (JsonProcessingException e) {
             throw new IllegalArgumentException(
-                    "Invalid attributes JSON",
-                    exception
+                    "Invalid attributes JSON", e
             );
         }
     }
