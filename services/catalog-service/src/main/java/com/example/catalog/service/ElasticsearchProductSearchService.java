@@ -11,8 +11,6 @@ import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import co.elastic.clients.util.NamedValue;
-import co.elastic.clients.elasticsearch._types.mapping.DynamicTemplate;
 
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -20,33 +18,126 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import co.elastic.clients.elasticsearch._types.SortOrder;
+import co.elastic.clients.elasticsearch._types.SortOptions;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.Map;
 
 @Service
 public class ElasticsearchProductSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchProductSearchService.class);
+    private static final String PRODUCT_INDEX_DEFINITION = """
+            {
+                        "settings": {
+                          "index.max_ngram_diff": 18,
+                          "analysis": {
+                            "tokenizer": {
+                              "product_substring_tokenizer": {
+                                "type": "ngram",
+                                "min_gram": 2,
+                                "max_gram": 20,
+                                "token_chars": ["letter", "digit"]
+                              }
+                            },
+                            "analyzer": {
+                              "product_substring_index": {
+                                "type": "custom",
+                                "tokenizer": "product_substring_tokenizer",
+                                "filter": ["lowercase"]
+                              }
+                            }
+                          }
+                        },
+                        "mappings": {
+                          "dynamic_templates": [
+                            {
+                              "attributes_strings": {
+                                "path_match": "attributes.*",
+                                "match_mapping_type": "string",
+                                "mapping": {
+                                  "type": "text",
+                                  "fields": {
+                                    "keyword": {
+                                      "type": "keyword",
+                                      "ignore_above": 256
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          ],
+                          "properties": {
+                            "id": { "type": "keyword" },
+                            "sellerId": { "type": "keyword" },
+                            "categoryId": { "type": "keyword" },
+                            "name": {
+                              "type": "text",
+                              "fields": {
+                                "keyword": {
+                                  "type": "keyword",
+                                  "ignore_above": 256
+                                },
+                                "substring": {
+                                  "type": "text",
+                                  "analyzer": "product_substring_index",
+                                  "search_analyzer": "standard"
+                                }
+                              }
+                            },
+                            "description": {
+                              "type": "text",
+                              "fields": {
+                                "substring": {
+                                  "type": "text",
+                                  "analyzer": "product_substring_index",
+                                  "search_analyzer": "standard"
+                                }
+                              }
+                            },
+                            "price": { "type": "double" },
+                            "stock": { "type": "integer" },
+                            "status": { "type": "keyword" },
+                            "createdAt": { "type": "date" },
+                            "attributes": {
+                              "type": "object",
+                              "dynamic": true
+                            }
+                          }
+                        }
+                      }
+            """;
+
     private final ElasticsearchClient client;
+    private final ObjectMapper objectMapper;
     private final String indexName;
 
     private final AtomicBoolean indexInitialized = new AtomicBoolean(false);
 
     public ElasticsearchProductSearchService(
             ElasticsearchClient client,
-            @Value("${catalog.search.index:products}") String indexName) {
+            ObjectMapper objectMapper,
+            @Value("${catalog.search.index:products_substring_v1}") String indexName) {
         this.client = client;
+        this.objectMapper = objectMapper;
         this.indexName = indexName;
     }
 
@@ -68,15 +159,20 @@ public class ElasticsearchProductSearchService {
             String attributes,
             Pageable pageable
     ) {
+        Map<String, JsonNode> attributeFilters = parseAttributes(attributes);
+
         Query query = Query.of(q -> q.bool(bool -> {
             if (text == null || text.isBlank()) {
                 bool.must(m -> m.matchAll(matchAll -> matchAll));
             } else {
                 bool.must(m -> m.multiMatch(mm -> mm
                         .query(text)
-                        .fields("name^3", "description")));
+                        .fields("name^3", "name.substring^3",
+                                "description", "description.substring")));
             }
-            bool.filter(f -> f.term(t -> t.field("status").value(ProductStatus.PUBLISHED.name())));
+            bool.filter(f -> f.term(t -> t
+                    .field("status")
+                    .value(ProductStatus.PUBLISHED.name())));
             if (categoryIds != null) {
                 if (categoryIds.isEmpty()) {
                     bool.must(m -> m.matchNone(matchNone -> matchNone));
@@ -88,30 +184,36 @@ public class ElasticsearchProductSearchService {
                                     .toList()))));
                 }
             }
+
             if (minPrice != null) {
-                bool.filter(f -> f.range(r -> r.number(n -> n.field("price").gte(minPrice.doubleValue()))));
+                bool.filter(f -> f.range(r -> r.number(n -> n
+                        .field("price")
+                        .gte(minPrice.doubleValue()))));
             }
+
             if (maxPrice != null) {
-                bool.filter(f -> f.range(r -> r.number(n -> n.field("price").lte(maxPrice.doubleValue()))));
+                bool.filter(f -> f.range(r -> r.number(n -> n
+                        .field("price")
+                        .lte(maxPrice.doubleValue()))));
             }
-            if (attributes != null && !attributes.isBlank()) {
-                bool.filter(f -> f.queryString(qs -> qs
-                        .query("*" + attributes.trim() + "*")
-                        .fields("attributes.*")
-                ));
-            }
+            attributeFilters.forEach((name, value) ->
+                    bool.filter(f -> f.term(t -> t
+                            .field(attributeField(name, value))
+                            .value(toFieldValue(value))))
+            );
+
             return bool;
         }));
 
         try {
+            List<SortOptions> sorts = buildSort(pageable);
+
             SearchResponse<ProductSearchDocument> response = client.search(s -> s
                             .index(indexName)
                             .from(Math.toIntExact(pageable.getOffset()))
                             .size(pageable.getPageSize())
                             .trackTotalHits(t -> t.enabled(true))
-                            .sort(sort -> sort.field(f -> f
-                                    .field("createdAt")
-                                    .order(SortOrder.Desc)))
+                            .sort(sorts)
                             .query(query),
                     ProductSearchDocument.class);
 
@@ -182,32 +284,113 @@ public class ElasticsearchProductSearchService {
             if (!client.indices().exists(e -> e.index(indexName)).value()) {
                 CreateIndexRequest request = CreateIndexRequest.of(create -> create
                         .index(indexName)
-                        .mappings(mapping -> mapping
-                                .dynamicTemplates(
-                                        new NamedValue<>(
-                                                "attributes_strings",
-                                                DynamicTemplate.of(t -> t
-                                                        .pathMatch("attributes.*")
-                                                        .matchMappingType("string")
-                                                        .mapping(m -> m.keyword(k -> k))
-                                                )
-                                        )
-                                )
-                                .properties("id", p -> p.keyword(k -> k))
-                                .properties("sellerId", p -> p.keyword(k -> k))
-                                .properties("categoryId", p -> p.keyword(k -> k))
-                                .properties("name", p -> p.text(t -> t))
-                                .properties("description", p -> p.text(t -> t))
-                                .properties("price", p -> p.double_(d -> d))
-                                .properties("stock", p -> p.integer(i -> i))
-                                .properties("status", p -> p.keyword(k -> k))
-                                .properties("createdAt", p -> p.date(d -> d))
-                                .properties("attributes", p -> p.object(o -> o.enabled(true)))
-                        ));
+                        .withJson(new StringReader(PRODUCT_INDEX_DEFINITION)));
                 client.indices().create(request);
-                log.info("Created Elasticsearch index: {}", indexName);
+                log.info("Created Elasticsearch index with substring analyzer: {}", indexName);
             }
             indexInitialized.set(true);
         }
+    }
+
+    private Map<String, JsonNode> parseAttributes(String attributes) {
+        if (attributes == null || attributes.isBlank()) {
+            return Map.of();
+        }
+
+        try {
+            JsonNode root = objectMapper.readTree(attributes);
+
+            if (root == null || !root.isObject()) {
+                throw new IllegalArgumentException(
+                        "Attributes must be a JSON object"
+                );
+            }
+
+            Map<String, JsonNode> result = new java.util.LinkedHashMap<>();
+
+            Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
+
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+
+                if (entry.getKey().isBlank()
+                        || entry.getValue() == null
+                        || entry.getValue().isNull()
+                        || entry.getValue().isContainerNode()) {
+                    throw new IllegalArgumentException(
+                            "Attribute names and values must be non-empty scalar values"
+                    );
+                }
+
+                result.put(entry.getKey(), entry.getValue());
+            }
+
+            return result;
+
+        } catch (IOException exception) {
+            throw new IllegalArgumentException(
+                    "Invalid attributes JSON",
+                    exception
+            );
+        }
+    }
+
+    private String attributeField(String name, JsonNode value) {
+        return value.isTextual()
+                ? "attributes." + name + ".keyword"
+                : "attributes." + name;
+    }
+
+    private FieldValue toFieldValue(JsonNode value) {
+        if (value.isTextual()) {
+            return FieldValue.of(value.asText());
+        }
+
+        if (value.isBoolean()) {
+            return FieldValue.of(value.asBoolean());
+        }
+
+        if (value.isIntegralNumber()) {
+            return FieldValue.of(value.asLong());
+        }
+
+        if (value.isNumber()) {
+            return FieldValue.of(value.asDouble());
+        }
+
+        throw new IllegalArgumentException("Unsupported attribute value");
+    }
+
+    private List<SortOptions> buildSort(Pageable pageable) {
+        List<SortOptions> sorts = new ArrayList<>();
+
+        if (pageable.getSort().isUnsorted()) {
+            sorts.add(createSort("createdAt", SortOrder.Desc));
+            return sorts;
+        }
+
+        pageable.getSort().forEach(order -> {
+            String field = switch (order.getProperty()) {
+                case "price" -> "price";
+                case "createdAt" -> "createdAt";
+                case "name" -> "name.keyword";
+                default -> throw new IllegalArgumentException(
+                        "Unsupported sort field: " + order.getProperty()
+                );
+            };
+
+            sorts.add(createSort(
+                    field,
+                    order.isAscending() ? SortOrder.Asc : SortOrder.Desc
+            ));
+        });
+
+        return sorts;
+    }
+
+    private SortOptions createSort(String field, SortOrder order) {
+        return SortOptions.of(s -> s.field(f -> f
+                .field(field)
+                .order(order)));
     }
 }
