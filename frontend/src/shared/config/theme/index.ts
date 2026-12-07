@@ -20,7 +20,7 @@ export const theme = createTheme({
   colors: { yellowBrand },
   fontFamily: 'Inter, sans-serif',
   headings: { fontFamily: 'Inter, sans-serif' },
-  defaultRadius: 8, 
+  defaultRadius: 'md', 
 
   other: {
     backgroundColor: '#F8F9FF',
@@ -30,7 +30,6 @@ export const theme = createTheme({
   components: {
     Button: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
       styles: {
@@ -43,31 +42,26 @@ export const theme = createTheme({
     },
     TextInput: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
     },
     PasswordInput: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
     },
     Select: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
     },
     Textarea: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
     },
     NumberInput: {
       defaultProps: {
-        radius: 'lg',
         size: 'lg',
       },
     },

@@ -1,5 +1,4 @@
 import { Box, Button, Text } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 
 function TBankMark() {
   return (

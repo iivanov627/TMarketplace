@@ -8,7 +8,9 @@ export type {
   AttributeType,
   CategoryAttribute,
   AttributeValue,
-  AttributeFilterValues
+  AttributeFilterValues,
+  AttributeFilterItem,
+  CategoryFiltersResponse,
 } from './model/types';
 export {
   categoriesQuery,
@@ -20,6 +22,7 @@ export {
   useCategoryTree,
   useProduct,
   useProducts,
+  useCategoryFilters,
 } from './api/productQueries';
 export { ProductCard } from './ui/ProductCard';
 export { ProductCardSkeleton } from './ui/ProductCardSkeleton';

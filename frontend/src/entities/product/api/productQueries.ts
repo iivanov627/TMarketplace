@@ -38,6 +38,7 @@ export const categoryKeys = {
   all: ['categories'] as const,
   flat: () => [...categoryKeys.all, 'flat'] as const,
   tree: () => [...categoryKeys.all, 'tree'] as const,
+  filters: (categoryId: string) => [...categoryKeys.all, 'filters', categoryId] as const,
 };
 
 export const categoriesQuery = () =>
@@ -62,3 +63,15 @@ export const useCategoryTree = () => {
   return useQuery(categoryTreeQuery());
 };
 
+export const categoryFiltersQuery = (categoryId: string) =>
+  queryOptions({
+    queryKey: categoryKeys.filters(categoryId),
+    queryFn: ({ signal }) => productApi.getCategoryFilters(categoryId, signal),
+    staleTime: 60_000,
+  });
+
+export const useCategoryFilters = (categoryId: string | undefined, enabled = true) =>
+  useQuery({
+    ...categoryFiltersQuery(categoryId ?? ''),
+    enabled: enabled && Boolean(categoryId),
+  });

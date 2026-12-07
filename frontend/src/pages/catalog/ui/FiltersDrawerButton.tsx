@@ -13,6 +13,7 @@ import {
   Switch,
   Text,
   UnstyledButton,
+  Loader,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
@@ -21,17 +22,15 @@ import {
   IconChevronDown,
   IconChevronRight,
 } from '@tabler/icons-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
-  useCategories,
+  useCategoryFilters,
   useCategoryTree,
-  useProducts,
-  type CategoryAttribute,
   type CategoryTreeNode,
 } from '../../../entities/product';
 
-import type { AttributeFilterValues, AttributeValue } from '../../../entities/product';
+import type { AttributeFilterItem, AttributeFilterValues, AttributeValue } from '../../../entities/product';
 import type { CatalogParams } from '../model/useCatalogParams';
 
 
@@ -167,48 +166,37 @@ function CategoryTreeItem({
 function AttributeField({
   attr,
   value,
-  options,
   onChange,
 }: {
-  attr: CategoryAttribute;
+  attr: AttributeFilterItem;
   value: AttributeValue[] | undefined;
-  options?: string[];
   onChange: (values: AttributeValue[] | undefined) => void;
 }) {
   const label = attr.unit ? `${attr.name}, ${attr.unit}` : attr.name;
 
-  // ENUM — значения заданы в категории, свободный ввод запрещён
-  if (attr.type === 'ENUM') {
-    if (!attr.options?.length) return null;
+  if (attr.type === 'ENUM' || attr.type === 'STRING') {
+    const data = attr.values?.length
+      ? attr.values
+      : attr.type === 'ENUM'
+        ? attr.options
+        : undefined;
+    if (!data?.length) return null;
 
-    // Приводим options и текущие выбранные значения к строкам для Mantine MultiSelect
-    const stringOptions = attr.options.map(String);
-    const selectedStrings = (value ?? []).map(String);
+    const selected = (value ?? []).map(String);
 
     return (
       <MultiSelect
         label={label}
-        placeholder={selectedStrings.length > 0 ? '' : 'Любой'}
+        placeholder={selected.length > 0 ? '' : 'Любой'}
         clearable
         searchable
         comboboxProps={{ withinPortal: false }}
-        data={stringOptions}
-        value={selectedStrings}
-        onChange={(vals) => {
-          if (!vals.length) {
-            onChange(undefined);
-            return;
-          }
-          const restored = vals.map((strVal) => {
-            const original = attr.options?.find((opt) => String(opt) === strVal);
-            return original !== undefined ? original : strVal;
-          });
-          onChange(restored);
-        }}
+        data={data}
+        value={selected}
+        onChange={(vals) => onChange(vals.length ? vals : undefined)}
       />
     );
   }
-
 
   if (attr.type === 'BOOLEAN') {
     return (
@@ -221,11 +209,14 @@ function AttributeField({
   }
 
   if (attr.type === 'NUMBER' || attr.type === 'INTEGER') {
+    const hasRange = attr.min !== undefined && attr.max !== undefined;
     return (
       <NumberInput
         label={label}
+        description={hasRange ? `от ${attr.min} до ${attr.max}` : undefined}
         placeholder="Введите значение"
         allowDecimal={attr.type === 'NUMBER'}
+        min={0}
         value={typeof value?.[0] === 'number' ? value[0] : ''}
         onChange={(v) => {
           const n = toNumber(v);
@@ -235,35 +226,12 @@ function AttributeField({
     );
   }
 
-  // STRING — только значения, найденные среди товаров
-  if (attr.type === 'STRING') {
-    if (!options?.length) return null;
-
-    const stringOptions = options.map(String);
-    const selectedStrings = (value ?? []).map(String);
-
-    return (
-      <MultiSelect
-        label={label}
-        placeholder={selectedStrings.length > 0 ? '' : 'Любой'}
-        clearable
-        searchable
-        comboboxProps={{ withinPortal: false }}
-        data={stringOptions}
-        value={selectedStrings}
-        onChange={(vals) => onChange(vals.length ? vals : undefined)}
-      />
-    );
-  }
-
   return null;
 }
 
 
-
 export function FiltersDrawerButton({ value, onChange }: Props) {
   const { data: tree = [] } = useCategoryTree();
-  const { data: categories = [] } = useCategories();
   const [opened, { open, close }] = useDisclosure(false);
 
   const [categoryId, setCategoryId] = useState(value.categoryId);
@@ -273,6 +241,15 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
   const [isRootExpanded, setIsRootExpanded] = useState(true);
+
+    const {
+    data: filtersData,
+    isLoading: filtersLoading,
+    isError: filtersError,
+    refetch: refetchFilters,
+  } = useCategoryFilters(categoryId, opened);
+
+  const categoryAttributes = filtersData?.filters ?? [];
 
   // Синхронизация локального состояния с value при открытии Drawer
   useEffect(() => {
@@ -299,11 +276,6 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
   }, [opened, tree]);
 
 
-  const selectedCategory = categories.find((c) => c.id === categoryId);
-
-  const categoryAttributes = Array.isArray(selectedCategory?.attributes)
-    ? selectedCategory.attributes
-    : [];
 
 
   const invalidRange = min !== '' && max !== '' && min > max;
@@ -320,27 +292,6 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
       setAttrs({});
     }
   };
-
-  //Исправить потом
-  
-
-  const { data: productsData } = useProducts({
-    categoryId: selectedCategory?.id,
-    size: 100,
-  });
-
-  const stringOptions = useMemo(() => {
-  const byName = new Map<string, Set<string>>();
-    for (const p of productsData?.content ?? []) {
-      for (const [key, val] of Object.entries(p.attributes ?? {})) {
-        if (typeof val === 'string' && val) {
-          if (!byName.has(key)) byName.set(key, new Set());
-          byName.get(key)!.add(val);
-        }
-      }
-    }
-    return byName;
-  }, [productsData]);
 
 
   const handleToggleExpand = (id: string) => {
@@ -400,7 +351,6 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
         variant='default'
         color={activeCount > 0 ? 'yellowBrand' : undefined}
         size="sm"
-        radius="md"
         fw={400}
         leftSection={<IconAdjustmentsHorizontal size={16} color="var(--mantine-color-dimmed)" />}
         rightSection={
@@ -425,7 +375,6 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
         onClose={close}
         position="bottom"
         size="85%"
-        radius="lg"
         styles={{
         title: { flex: 1 },
         }}
@@ -506,6 +455,29 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
            </Stack>
             </ScrollArea.Autosize>
 
+                        {!categoryId && (
+              <Text size="xs" c="dimmed" mt="xs">
+                Выберите категорию, чтобы уточнить характеристики
+              </Text>
+            )}
+
+            {filtersLoading && (
+              <Group justify="center" mt="sm">
+                <Loader size="sm" />
+              </Group>
+            )}
+
+            {filtersError && (
+              <Group justify="space-between" mt="sm" wrap="nowrap">
+                <Text size="sm" c="red">
+                  Не удалось загрузить характеристики
+                </Text>
+                <Button variant="subtle" size="compact-sm" onClick={() => refetchFilters()}>
+                  Повторить
+                </Button>
+              </Group>
+            )}
+
             {categoryAttributes.length > 0 && (
               <Stack gap="sm" mt="sm">
                 {categoryAttributes.map((attr) => (
@@ -513,12 +485,12 @@ export function FiltersDrawerButton({ value, onChange }: Props) {
                     key={attr.name}
                     attr={attr}
                     value={attrs[attr.name]}
-                    options={attr.type === 'STRING' ? Array.from(stringOptions.get(attr.name) ?? []) : undefined}
                     onChange={(vals) => handleAttrChange(attr.name, vals)}
                   />
                 ))}
               </Stack>
             )}
+
 
           </Stack>
         </Stack>

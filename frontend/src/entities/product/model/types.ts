@@ -70,6 +70,18 @@ export interface PageResponse<T> {
   sort?: unknown;
 }
 
+export interface AttributeFilterItem {
+  name: string;
+  type: AttributeType;
+  unit?: string;
+  options?: string[];
+  values?: string[];
+  min?: number;
+  max?: number;
+}
 
-
+export interface CategoryFiltersResponse {
+  categoryId: string;
+  filters: AttributeFilterItem[];
+}
 

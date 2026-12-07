@@ -5,6 +5,7 @@ import type {
   PageResponse,
   Product,
   ProductsFilterParams,
+  CategoryFiltersResponse,
 } from '../model/types';
 
 
@@ -53,6 +54,17 @@ export const productApi = {
       signal,
       skipAuth: true,
     });
+    return data;
+  },
+
+  async getCategoryFilters(categoryId: string, signal?: AbortSignal): Promise<CategoryFiltersResponse> {
+    const { data } = await apiClient.get<CategoryFiltersResponse>(
+      `/categories/${categoryId}/filters`,
+      {
+        signal,
+        skipAuth: true,
+      }
+    );
     return data;
   },
 };
