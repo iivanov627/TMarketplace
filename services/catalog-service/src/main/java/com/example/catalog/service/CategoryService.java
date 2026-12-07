@@ -2,6 +2,7 @@ package com.example.catalog.service;
 
 import com.example.catalog.application.CategoryFeatures;
 import com.example.catalog.dto.*;
+import com.example.catalog.enums.AttributeType;
 import com.example.catalog.entity.Category;
 import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.port.ProductCatalog;
@@ -25,6 +26,7 @@ class CategoryService implements CategoryFeatures {
     private final CategoryCatalog categories;
     private final ProductCatalog products;
     private final ObjectMapper objectMapper;
+    private final ElasticsearchProductSearchService elasticsearchSearch;
 
     @Transactional
     public CategoryResponse createCategory(CategoryCreateRequest request) {
@@ -160,6 +162,33 @@ class CategoryService implements CategoryFeatures {
                 .toList();
     }
 
+
+    @Transactional(readOnly = true)
+    public CategoryFiltersResponse getCategoryFilters(UUID categoryId) {
+        Category category = getCategory(categoryId);
+
+        List<CategoryAttribute> attributes =
+                category.getAttributes() == null
+                        || category.getAttributes().isNull()
+                        ? List.of()
+                        : objectMapper.convertValue(
+                        category.getAttributes(),
+                        objectMapper.getTypeFactory()
+                                .constructCollectionType(
+                                        List.class,
+                                        CategoryAttribute.class
+                                )
+                );
+
+        List<UUID> categoryIds =
+                categories.findCategoryAndDescendantIds(categoryId);
+
+        List<AttributeFilterResponse> filters =
+                elasticsearchSearch.getCategoryFilters(categoryIds, attributes);
+
+        return new CategoryFiltersResponse(categoryId, filters);
+    }
+
     private void validateParent(Category category, Category parent) {
         Category current = parent;
 
@@ -201,4 +230,5 @@ class CategoryService implements CategoryFeatures {
                 category.getAttributes()
         );
     }
+
 }
