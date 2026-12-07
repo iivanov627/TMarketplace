@@ -4,6 +4,7 @@ import com.example.catalog.dto.CategoryCreateRequest;
 import com.example.catalog.dto.CategoryUpdateRequest;
 import com.example.catalog.dto.CategoryResponse;
 import com.example.catalog.dto.CategoryTreeResponse;
+import com.example.catalog.dto.CategoryFiltersResponse;
 import com.example.catalog.application.CategoryFeatures;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
