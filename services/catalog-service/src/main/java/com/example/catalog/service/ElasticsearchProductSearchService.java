@@ -301,6 +301,10 @@ public class ElasticsearchProductSearchService {
         } catch (IOException | RuntimeException exception) {
             log.warn("Could not index product {} in Elasticsearch; SQL search alias remains available",
                     document.id(), exception);
+            throw new ElasticsearchUnavailableException(
+                    "Could not index product " + document.id(),
+                    exception
+            );
         }
     }
 
