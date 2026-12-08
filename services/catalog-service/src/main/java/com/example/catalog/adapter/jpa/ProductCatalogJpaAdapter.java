@@ -5,6 +5,7 @@ import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.port.ProductCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.data.domain.PageRequest;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -38,6 +39,15 @@ public class ProductCatalogJpaAdapter implements ProductCatalog {
 
     public boolean existsByCategoryId(UUID categoryId) {
         return repository.existsByCategoryId(categoryId);
+    }
+
+    @Override
+    public List<Product> findPublishedAfter(UUID lastId, int limit) {
+        return repository.findPublishedAfter(
+                ProductStatus.PUBLISHED,
+                lastId,
+                PageRequest.of(0, limit)
+        );
     }
 
     public void delete(Product product) {
