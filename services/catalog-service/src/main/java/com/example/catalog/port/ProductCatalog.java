@@ -12,6 +12,7 @@ public interface ProductCatalog {
     Optional<Product> findByIdAndSellerId(UUID id, UUID sellerId);
     Product save(Product product);
     List<Product> findAll();
+    List<Product> findPublishedAfter(UUID lastId, int limit);
     List<Product> findAllByStatusAndArchivedAtBefore(ProductStatus status, LocalDateTime archivedAt);
     boolean existsByCategoryId(UUID categoryId);
     void delete(Product product);
