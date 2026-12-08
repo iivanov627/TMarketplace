@@ -13,9 +13,7 @@ import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.port.ProductCatalog;
 import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
-import com.example.catalog.event.ProductSearchIndexRequested;
-import com.example.catalog.event.ProductSearchRemovalRequested;
-import org.springframework.context.ApplicationEventPublisher;
+import com.example.catalog.event.ProductSearchEvent;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,8 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
@@ -48,7 +44,7 @@ class ProductService implements ProductFeatures {
     private final ProductSearchCatalog searchAliases;
     private final ElasticsearchProductSearchService elasticsearchSearch;
     private final ObjectMapper objectMapper;
-    private final ApplicationEventPublisher events;
+    private final OutboxEventService outboxEventService;
 
     @Transactional(readOnly = true)
     public Page<ProductResponse> getProducts(
@@ -307,7 +303,15 @@ class ProductService implements ProductFeatures {
         }
 
         products.delete(product);
-        events.publishEvent(new ProductSearchRemovalRequested(productId));
+        searchAliases.deleteByProductId(productId);
+
+        outboxEventService.save(
+                new ProductSearchEvent(
+                        ProductSearchEvent.Type.REMOVE,
+                        productId,
+                        null
+                )
+        );
 
         log.info("Product permanently deleted after 30 days in archive: {}", productId);
     }
@@ -327,12 +331,25 @@ class ProductService implements ProductFeatures {
     private ProductResponse saveAndUpdateSearchAlias(Product product) {
         product.attachPriceAndInventory();
         product = products.save(product);
-        ProductResponse response = toResponse(product);
-        events.publishEvent(new ProductSearchIndexRequested(
-                ProductSearchAlias.from(product),
-                ProductSearchDocument.from(product)
-        ));
-        return response;
+
+        searchAliases.save(ProductSearchAlias.from(product));
+
+        ProductSearchEvent.Type eventType =
+                product.getStatus() == ProductStatus.PUBLISHED
+                        ? ProductSearchEvent.Type.INDEX
+                        : ProductSearchEvent.Type.REMOVE;
+
+        ProductSearchEvent event = new ProductSearchEvent(
+                eventType,
+                product.getId(),
+                eventType == ProductSearchEvent.Type.INDEX
+                        ? ProductSearchDocument.from(product)
+                        : null
+        );
+
+        outboxEventService.save(event);
+
+        return toResponse(product);
     }
 
     private Category getCategory(UUID categoryId) {
@@ -399,20 +416,6 @@ class ProductService implements ProductFeatures {
                 product.status(),
                 product.attributes()
         );
-    }
-
-    @EventListener(ApplicationReadyEvent.class)
-    @Transactional(readOnly = true)
-    public void reindexProductsOnStartup() {
-        List<Product> allProducts = products.findAll();
-
-        log.info("Starting Elasticsearch reindexing. Products found: {}", allProducts.size());
-
-        allProducts.stream()
-                .filter(product -> product.getStatus() == ProductStatus.PUBLISHED)
-                .forEach(elasticsearchSearch::index);
-
-        log.info("Elasticsearch reindexing completed");
     }
 
     private String normalizeQuery(String query) {
