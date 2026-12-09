@@ -20,7 +20,7 @@ export const theme = createTheme({
   colors: { yellowBrand },
   fontFamily: 'Inter, sans-serif',
   headings: { fontFamily: 'Inter, sans-serif' },
-  defaultRadius: 'md', 
+  defaultRadius: 'lg', 
 
   other: {
     backgroundColor: '#F8F9FF',

@@ -56,6 +56,7 @@ export function CatalogFilters({ value, onChange }: Props) {
       <SearchInput
         placeholder="Найти товар"
         value={q}
+        radius={'lg'}
         rightSection={
           q ? (
             <CloseButton
@@ -71,7 +72,6 @@ export function CatalogFilters({ value, onChange }: Props) {
       <Group grow gap="xs" wrap="nowrap">
         <Select
           size="sm"
-          radius="md"
           leftSection={<IconArrowsSort size={16} />}
           rightSection={null}
           rightSectionWidth={12}

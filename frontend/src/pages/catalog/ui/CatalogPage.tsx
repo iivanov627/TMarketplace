@@ -155,7 +155,6 @@ export function CatalogPage() {
                 total={totalPages}
                 value={params.page}
                 onChange={handlePage}
-                radius="md"
               />
             </Group>
           )}

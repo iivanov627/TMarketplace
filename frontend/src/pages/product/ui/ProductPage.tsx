@@ -66,7 +66,7 @@ export function ProductPage() {
   );
 
   return (
-    <Stack gap="md" pb="xl">
+    <Stack gap="md" pb={canBuy ? 96 : 'xl'}>
       <Box pos="relative">
         <ProductImage src={product.imageUrl} alt={product.name} size="full" />
         <Box pos="absolute" top={12} left={12}>
@@ -126,7 +126,7 @@ export function ProductPage() {
           </Title>
           <Stack gap={6}>
             {attributeEntries.map(([key, val], index) => {
-              const meta = category?.attributes?.find((a) => a.name === key);
+              const meta = Array.isArray(category?.attributes) ? category.attributes.find((a) => a.name === key) : undefined;
               return (
                 <Box key={key}>
                   <Group justify="space-between" wrap="nowrap" py={4}>
@@ -145,24 +145,40 @@ export function ProductPage() {
         </Stack>
       )}
 
-      {canBuy && (
-        <Box pt="sm">
-          <Button
-            fullWidth
-            size="lg"
-            leftSection={<IconShoppingCart size={20} />}
-            disabled={isOutOfStock}
-            onClick={handleAddToCart}
-          >
-            {isOutOfStock ? 'Нет в наличии' : 'Добавить в корзину'}
-          </Button>
-          {isGuest && !isOutOfStock && (
-            <Text size="xs" c="dimmed" ta="center" mt={6}>
-              Войдите в аккаунт, чтобы добавить товар в корзину
-            </Text>
-          )}
-        </Box>
-      )}
+    {canBuy && (
+     <Box
+       pos="fixed"
+       left={0}
+       right={0}
+       bottom={72} 
+       px="md"
+       pt="xs"
+       pb="xs"
+       bg="white"
+       style={{
+         borderTop: '1px solid var(--mantine-color-gray-2)',
+         borderRadius: '16px 16px 0 0',
+         zIndex: 100,
+       }}
+     >
+       <Button
+         fullWidth
+         size="lg"
+         leftSection={<IconShoppingCart size={20} />}
+         disabled={isOutOfStock}
+         onClick={handleAddToCart}
+       >
+         {isOutOfStock ? 'Нет в наличии' : 'Добавить в корзину'}
+       </Button>
+       {isGuest && !isOutOfStock && (
+         <Text size="xs" c="dimmed" ta="center" mt={4}>
+           Войдите в аккаунт, чтобы добавить товар в корзину
+         </Text>
+       )}
+     </Box>
+    )}
+
+
     </Stack>
   );
 }

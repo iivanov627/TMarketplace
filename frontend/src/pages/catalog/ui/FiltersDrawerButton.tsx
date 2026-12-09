@@ -6,7 +6,6 @@ import {
   Divider,
   Drawer,
   Group,
-  MultiSelect,
   NumberInput,
   ScrollArea,
   Stack,
@@ -14,6 +13,7 @@ import {
   Text,
   UnstyledButton,
   Loader,
+  Chip,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
@@ -174,7 +174,7 @@ function AttributeField({
 }) {
   const label = attr.unit ? `${attr.name}, ${attr.unit}` : attr.name;
 
-  if (attr.type === 'ENUM' || attr.type === 'STRING') {
+   if (attr.type === 'ENUM' || attr.type === 'STRING') {
     const data = attr.values?.length
       ? attr.values
       : attr.type === 'ENUM'
@@ -185,16 +185,31 @@ function AttributeField({
     const selected = (value ?? []).map(String);
 
     return (
-      <MultiSelect
-        label={label}
-        placeholder={selected.length > 0 ? '' : 'Любой'}
-        clearable
-        searchable
-        comboboxProps={{ withinPortal: false }}
-        data={data}
-        value={selected}
-        onChange={(vals) => onChange(vals.length ? vals : undefined)}
-      />
+      <Stack gap={6}>
+        <Text size="sm" fw={500}>
+          {label}
+        </Text>
+        <Chip.Group
+          multiple
+          value={selected}
+          onChange={(vals) => onChange(vals.length ? vals : undefined)}
+        >
+          <Group gap="xs">
+            {data.map((item) => (
+              <Chip
+                key={String(item)}
+                value={String(item)}
+                variant="outline"
+                color="yellowBrand"
+                radius="md"
+                size="sm"
+              >
+                {String(item)}
+              </Chip>
+            ))}
+          </Group>
+        </Chip.Group>
+      </Stack>
     );
   }
 
