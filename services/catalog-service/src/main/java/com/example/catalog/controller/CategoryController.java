@@ -4,6 +4,7 @@ import com.example.catalog.dto.CategoryCreateRequest;
 import com.example.catalog.dto.CategoryUpdateRequest;
 import com.example.catalog.dto.CategoryResponse;
 import com.example.catalog.dto.CategoryTreeResponse;
+import com.example.catalog.dto.CategoryFiltersResponse;
 import com.example.catalog.application.CategoryFeatures;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -89,6 +90,15 @@ public class CategoryController {
             @RequestParam String name
     ) {
         return categoryService.getCategoriesByAttribute(name);
+    }
+
+    @GetMapping("/{categoryId}/filters")
+    @Operation(summary = "Получить доступные фильтры категории",
+            description = "Возвращает характеристики и реальные значения опубликованных товаров")
+    public CategoryFiltersResponse getCategoryFilters(
+            @PathVariable UUID categoryId
+    ) {
+        return categoryService.getCategoryFilters(categoryId);
     }
 
     private void checkAdmin(Jwt jwt) {

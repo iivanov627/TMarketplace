@@ -13,9 +13,7 @@ import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.port.ProductCatalog;
 import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
-import com.example.catalog.event.ProductSearchIndexRequested;
-import com.example.catalog.event.ProductSearchRemovalRequested;
-import org.springframework.context.ApplicationEventPublisher;
+import com.example.catalog.event.ProductSearchEvent;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,8 +24,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
@@ -48,7 +44,7 @@ class ProductService implements ProductFeatures {
     private final ProductSearchCatalog searchAliases;
     private final ElasticsearchProductSearchService elasticsearchSearch;
     private final ObjectMapper objectMapper;
-    private final ApplicationEventPublisher events;
+    private final OutboxEventService outboxEventService;
 
     @Transactional(readOnly = true)
     public Page<ProductResponse> getProducts(
@@ -59,6 +55,9 @@ class ProductService implements ProductFeatures {
             String attributes,
             Pageable pageable
     ) {
+
+        String normalizedAttributes = normalizeAttributes(attributes);
+
         if (minPrice != null && maxPrice != null
                 && minPrice.compareTo(maxPrice) > 0) {
             throw new ResponseStatusException
@@ -78,19 +77,12 @@ class ProductService implements ProductFeatures {
                             categoryIds,
                             minPrice,
                             maxPrice,
-                            attributes,
+                            normalizedAttributes,
                             pageable
                     );
             return results.map(this::toResponse);
         } catch (ElasticsearchUnavailableException exception) {
             log.warn("Elasticsearch is unavailable; searching the SQL alias table instead");
-        }
-
-        if (attributes != null && !attributes.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Search by attributes is temporarily unavailable"
-            );
         }
 
         Page<ProductSearchAlias> fallbackResults =
@@ -100,7 +92,7 @@ class ProductService implements ProductFeatures {
                         minPrice,
                         maxPrice,
                         normalizedQuery,
-                        "{}",
+                        normalizedAttributes,
                         pageable
                 );
         return fallbackResults.map(this::toResponse);
@@ -162,8 +154,22 @@ class ProductService implements ProductFeatures {
 
     @Transactional
     public ProductResponse updatePriceAndStock(
-            UUID productId, UUID sellerId, boolean admin, ProductInventoryUpdateRequest request) {
+            UUID productId,
+            UUID sellerId,
+            boolean admin,
+            ProductInventoryUpdateRequest request
+    ) {
         Product product = getProductForActor(productId, sellerId, admin);
+
+        if (product.getStatus() != ProductStatus.DRAFT
+                && product.getStatus() != ProductStatus.REJECTED
+                && product.getStatus() != ProductStatus.HIDDEN
+                && product.getStatus() != ProductStatus.PUBLISHED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Price and stock cannot be changed for this product status"
+            );
+        }
 
         if (product.getStatus() == ProductStatus.REJECTED) {
             product.setStatus(ProductStatus.DRAFT);
@@ -171,6 +177,7 @@ class ProductService implements ProductFeatures {
 
         product.setPrice(request.price());
         product.setStock(request.stock());
+
         return saveAndUpdateSearchAlias(product);
     }
 
@@ -261,11 +268,16 @@ class ProductService implements ProductFeatures {
     }
 
     @Transactional
-    public ProductResponse unarchiveProduct(UUID productId, UUID sellerId, boolean admin) {
+    public ProductResponse unarchiveProduct(
+            UUID productId,
+            UUID sellerId,
+            boolean admin
+    ) {
         Product product = getProductForActor(productId, sellerId, admin);
 
         if (product.getStatus() != ProductStatus.ARCHIVED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Product is not archived");
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Product is not archived");
         }
 
         product.setStatus(ProductStatus.DRAFT);
@@ -291,7 +303,15 @@ class ProductService implements ProductFeatures {
         }
 
         products.delete(product);
-        events.publishEvent(new ProductSearchRemovalRequested(productId));
+        searchAliases.deleteByProductId(productId);
+
+        outboxEventService.save(
+                new ProductSearchEvent(
+                        ProductSearchEvent.Type.REMOVE,
+                        productId,
+                        null
+                )
+        );
 
         log.info("Product permanently deleted after 30 days in archive: {}", productId);
     }
@@ -311,12 +331,25 @@ class ProductService implements ProductFeatures {
     private ProductResponse saveAndUpdateSearchAlias(Product product) {
         product.attachPriceAndInventory();
         product = products.save(product);
-        ProductResponse response = toResponse(product);
-        events.publishEvent(new ProductSearchIndexRequested(
-                ProductSearchAlias.from(product),
-                ProductSearchDocument.from(product)
-        ));
-        return response;
+
+        searchAliases.save(ProductSearchAlias.from(product));
+
+        ProductSearchEvent.Type eventType =
+                product.getStatus() == ProductStatus.PUBLISHED
+                        ? ProductSearchEvent.Type.INDEX
+                        : ProductSearchEvent.Type.REMOVE;
+
+        ProductSearchEvent event = new ProductSearchEvent(
+                eventType,
+                product.getId(),
+                eventType == ProductSearchEvent.Type.INDEX
+                        ? ProductSearchDocument.from(product)
+                        : null
+        );
+
+        outboxEventService.save(event);
+
+        return toResponse(product);
     }
 
     private Category getCategory(UUID categoryId) {
@@ -385,19 +418,31 @@ class ProductService implements ProductFeatures {
         );
     }
 
-    @EventListener(ApplicationReadyEvent.class)
-    @Transactional(readOnly = true)
-    public void reindexProductsOnStartup() {
-        List<Product> allProducts = products.findAll();
-
-        log.info("Starting Elasticsearch reindexing. Products found: {}", allProducts.size());
-
-        allProducts.forEach(elasticsearchSearch::index);
-
-        log.info("Elasticsearch reindexing completed");
-    }
-
     private String normalizeQuery(String query) {
         return query == null || query.isBlank() ? null : query.trim();
+    }
+
+    private String normalizeAttributes(String attributes) {
+        if (attributes == null || attributes.isBlank()) {
+            return "{}";
+        }
+
+        try {
+            var node = objectMapper.readTree(attributes);
+
+            if (node == null || !node.isObject()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Attributes must be a JSON object"
+                );
+            }
+
+            return node.toString();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid attributes JSON"
+            );
+        }
     }
 }
