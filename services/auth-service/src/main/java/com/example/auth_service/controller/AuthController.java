@@ -1,10 +1,6 @@
 package com.example.auth_service.controller;
 
-import com.example.auth_service.dto.LoginRequest;
-import com.example.auth_service.dto.RefreshTokenRequest;
-import com.example.auth_service.dto.RegisterRequest;
-import com.example.auth_service.dto.TokenResponse;
-import com.example.auth_service.dto.UserResponse;
+import com.example.auth_service.dto.*;
 import com.example.auth_service.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -23,11 +19,22 @@ public class AuthController {
     private final AuthService authService;
 
     @PostMapping("/register")
-    @ResponseStatus(HttpStatus.CREATED)
-    public UserResponse register(@RequestBody @Valid RegisterRequest request) {
-        return authService.register(request);
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void register(@RequestBody @Valid RegisterRequest request) {
+        authService.register(request);
     }
 
+    @PostMapping("/register/confirm")
+    @ResponseStatus(HttpStatus.CREATED)
+    public UserResponse confirmRegistration(@RequestBody @Valid ConfirmRegistrationRequest request) {
+        return authService.confirmRegistration(request);
+    }
+
+    @PostMapping("/register/resend")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void resendCode(@RequestBody @Valid ResendCodeRequest request) {
+        authService.resendCode(request);
+    }
     @PostMapping("/login")
     public TokenResponse login(@RequestBody @Valid LoginRequest request) {
         return authService.login(request);
