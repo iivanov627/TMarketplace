@@ -7,6 +7,7 @@ import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.dto.AttributeFilterResponse;
 import com.example.catalog.dto.CategoryAttribute;
 import com.example.catalog.enums.AttributeType;
+import com.example.catalog.port.ProductSearch;
 
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -49,7 +50,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 @Service
-public class ElasticsearchProductSearchService {
+public class ElasticsearchProductSearchService implements ProductSearch {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchProductSearchService.class);
     private static final String PRODUCT_INDEX_DEFINITION = """
@@ -167,6 +168,7 @@ public class ElasticsearchProductSearchService {
         }
     }
 
+    @Override
     @CircuitBreaker(name = "elasticsearch", fallbackMethod = "fallbackSearch")
     public Page<ProductSearchDocument> searchPublished(
             String text,
@@ -237,7 +239,7 @@ public class ElasticsearchProductSearchService {
         }));
 
         try {
-            List<SortOptions> sorts = buildSort(pageable);
+            List<SortOptions> sorts = buildSort(pageable, text != null && !text.isBlank());
 
             SearchResponse<ProductSearchDocument> response = client.search(s -> s
                             .index(indexName)
@@ -583,10 +585,13 @@ public class ElasticsearchProductSearchService {
         throw new IllegalArgumentException("Unsupported attribute value");
     }
 
-    private List<SortOptions> buildSort(Pageable pageable) {
+    private List<SortOptions> buildSort(Pageable pageable, boolean hasSearchText) {
         List<SortOptions> sorts = new ArrayList<>();
 
         if (pageable.getSort().isUnsorted()) {
+            if (hasSearchText) {
+                sorts.add(SortOptions.of(s -> s.score(score -> score.order(SortOrder.Desc))));
+            }
             sorts.add(createSort("createdAt", SortOrder.Desc));
             return sorts;
         }
