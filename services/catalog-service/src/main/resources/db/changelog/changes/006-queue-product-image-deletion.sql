@@ -1,3 +1,5 @@
+--liquibase formatted sql
+--changeset catalog:006-queue-product-image-deletion splitStatements:false
 CREATE TABLE product_image_deletions (
     object_key TEXT PRIMARY KEY,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now()
