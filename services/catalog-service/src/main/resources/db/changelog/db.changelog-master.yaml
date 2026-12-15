@@ -8,3 +8,9 @@ databaseChangeLog:
   - include:
       file: db/changelog/changes/004-create-outbox-events.sql
       relativeToChangelogFile: false
+  - include:
+      file: db/changelog/changes/005-create-product-images.sql
+      relativeToChangelogFile: false
+  - include:
+      file: db/changelog/changes/006-queue-product-image-deletion.sql
+      relativeToChangelogFile: false
