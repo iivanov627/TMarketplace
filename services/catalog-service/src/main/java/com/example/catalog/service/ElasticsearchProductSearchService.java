@@ -1,5 +1,6 @@
 package com.example.catalog.service;
 
+import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
 import com.example.catalog.entity.Product;
@@ -136,6 +137,7 @@ public class ElasticsearchProductSearchService implements ProductSearch {
 
     private final ElasticsearchClient client;
     private final ObjectMapper objectMapper;
+    private final CategoryCatalog categories;
     private final String indexName;
 
     private final AtomicBoolean indexInitialized = new AtomicBoolean(false);
@@ -143,9 +145,11 @@ public class ElasticsearchProductSearchService implements ProductSearch {
     public ElasticsearchProductSearchService(
             ElasticsearchClient client,
             ObjectMapper objectMapper,
+            CategoryCatalog categories,
             @Value("${catalog.search.index:products_substring_v1}") String indexName) {
         this.client = client;
         this.objectMapper = objectMapper;
+        this.categories = categories;
         this.indexName = indexName;
     }
 
@@ -179,14 +183,24 @@ public class ElasticsearchProductSearchService implements ProductSearch {
             Pageable pageable
     ) {
         Map<String, List<JsonNode>> attributeFilters = parseAttributes(attributes);
+        boolean hasSearchText = text != null && !text.isBlank();
+        List<FieldValue> matchingCategoryIds = hasSearchText
+                ? categories.findCategoryAndDescendantIdsByName(text).stream()
+                        .map(id -> FieldValue.of(id.toString()))
+                        .toList()
+                : List.of();
         Query query = Query.of(q -> q.bool(bool -> {
-            if (text == null || text.isBlank()) {
-                bool.must(m -> m.matchAll(matchAll -> matchAll));
-            } else {
-                bool.must(m -> m.multiMatch(mm -> mm
+            if (hasSearchText) {
+                bool.should(m -> m.multiMatch(mm -> mm
                         .query(text)
                         .fields("name^3", "name.substring^3",
                                 "description", "description.substring")));
+                if (!matchingCategoryIds.isEmpty()) {
+                    bool.should(m -> m.bool(category -> category.filter(f -> f.terms(t -> t
+                            .field("categoryId")
+                            .terms(values -> values.value(matchingCategoryIds))))));
+                }
+                bool.minimumShouldMatch("1");
             }
             bool.filter(f -> f.term(t -> t
                     .field("status")
@@ -239,7 +253,7 @@ public class ElasticsearchProductSearchService implements ProductSearch {
         }));
 
         try {
-            List<SortOptions> sorts = buildSort(pageable, text != null && !text.isBlank());
+            List<SortOptions> sorts = buildSort(pageable, hasSearchText);
 
             SearchResponse<ProductSearchDocument> response = client.search(s -> s
                             .index(indexName)
