@@ -15,5 +15,6 @@ public interface CategoryCatalog {
     List<Category> findAllByOrderByNameAsc();
     List<Category> findAllByAttributeName(String name);
     List<UUID> findCategoryAndDescendantIds(UUID categoryId);
+    List<UUID> findCategoryAndDescendantIdsByName(String text);
     long count();
 }

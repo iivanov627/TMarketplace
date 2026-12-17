@@ -1,6 +1,13 @@
 package com.example.catalog.controller;
 
 import com.example.catalog.dto.ProductResponse;
+import com.example.catalog.dto.ProductImageContent;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.net.URI;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
 import com.example.catalog.application.ProductFeatures;
@@ -68,10 +75,7 @@ public class ProductController {
             );
         }
 
-        Sort sorting = Sort.by(
-                Sort.Direction.DESC,
-                "createdAt"
-        );
+        Sort sorting = Sort.unsorted();
 
         if (sort != null && !sort.isBlank()) {
             String normalizedSort = sort
@@ -287,6 +291,76 @@ public class ProductController {
         boolean admin = isAdmin(jwt);
         UUID sellerId = admin ? null : currentUserId(jwt);
         return productService.deleteProduct(productId, sellerId, admin);
+    }
+
+    @PostMapping(
+            value = "/{productId}/images",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    @Operation(summary = "Загрузить изображение товара")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<Void> uploadProductImage(
+            @PathVariable UUID productId,
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam("file") MultipartFile file
+    ) throws IOException {
+        boolean admin = isAdmin(jwt);
+        UUID sellerId = admin ? null : currentUserId(jwt);
+
+        UUID imageId = productService.uploadProductImage(productId, sellerId, admin, file);
+
+        URI location = URI.create("/api/products/" + productId + "/images/" + imageId);
+        return ResponseEntity.created(location).build();
+    }
+
+    @PutMapping(
+            value = "/{productId}/images/{imageId}",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    @Operation(summary = "Заменить изображение товара")
+    @SecurityRequirement(name = "bearerAuth")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void replaceProductImage(
+            @PathVariable UUID productId,
+            @PathVariable UUID imageId,
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam("file") MultipartFile file
+    ) throws IOException {
+        boolean admin = isAdmin(jwt);
+        UUID sellerId = admin ? null : currentUserId(jwt);
+        productService.replaceProductImage(productId, imageId, sellerId, admin, file);
+    }
+
+    @DeleteMapping("/{productId}/images/{imageId}")
+    @Operation(summary = "Удалить изображение товара")
+    @SecurityRequirement(name = "bearerAuth")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteProductImage(
+            @PathVariable UUID productId,
+            @PathVariable UUID imageId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        boolean admin = isAdmin(jwt);
+        UUID sellerId = admin ? null : currentUserId(jwt);
+        productService.deleteProductImage(productId, imageId, sellerId, admin);
+    }
+
+    @GetMapping("/{productId}/images/{imageId}")
+    @Operation(summary = "Получить изображение по ID")
+    public ResponseEntity<byte[]> getProductImage(
+            @PathVariable UUID productId,
+            @PathVariable UUID imageId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        boolean admin = jwt != null && isAdmin(jwt);
+        UUID sellerId = jwt != null && !admin ? currentUserId(jwt) : null;
+
+        ProductImageContent image =
+                productService.getProductImage(productId, imageId, sellerId, admin);
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(image.contentType()))
+                .body(image.bytes());
     }
 
     @GetMapping("/health")

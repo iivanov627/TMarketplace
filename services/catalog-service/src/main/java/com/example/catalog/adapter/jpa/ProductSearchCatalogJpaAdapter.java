@@ -55,6 +55,17 @@ public class ProductSearchCatalogJpaAdapter implements ProductSearchCatalog {
                    CAST(:query AS text) IS NULL
                    OR LOWER(p.name) LIKE LOWER(CONCAT('%', CAST(:query AS text), '%'))
                    OR LOWER(p.description) LIKE LOWER(CONCAT('%', CAST(:query AS text), '%'))
+                   OR p.category_id IN (
+                       WITH RECURSIVE matching_categories(id) AS (
+                           SELECT id FROM categories
+                           WHERE strpos(lower(name), lower(CAST(:query AS text))) > 0
+                           UNION
+                           SELECT child.id
+                           FROM categories child
+                           JOIN matching_categories parent ON child.parent_id = parent.id
+                       )
+                       SELECT id FROM matching_categories
+                   )
                )
               AND (
                   CAST(:attributes AS jsonb) = '{}'::jsonb

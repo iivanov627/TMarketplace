@@ -53,6 +53,13 @@ services:
 
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in infrastructure/.env}
       JWT_ISSUER: ${JWT_ISSUER:-auth-service}
+
+      S3_ENDPOINT: ${S3_ENDPOINT-http://local-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-product-images}
+      S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID-marketplace-local}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY-marketplace-local-development-only}
     depends_on:
       catalog-db:
         condition: service_healthy
@@ -60,6 +67,19 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      local-s3:
+        condition: service_started
+    networks:
+      - marketplace
+
+  local-s3:
+    image: chrislusf/seaweedfs:4.57
+    environment:
+      AWS_ACCESS_KEY_ID: marketplace-local
+      AWS_SECRET_ACCESS_KEY: marketplace-local-development-only
+      S3_BUCKET: product-images
+    volumes:
+      - local-s3-data:/data
     networks:
       - marketplace
 
@@ -231,6 +251,7 @@ services:
     networks: [marketplace]
 
 volumes:
+  local-s3-data:
   auth-db-data:
   catalog-db-data:
   elasticsearch-data:
