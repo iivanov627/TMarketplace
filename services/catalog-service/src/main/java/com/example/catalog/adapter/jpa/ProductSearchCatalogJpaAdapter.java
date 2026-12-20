@@ -55,6 +55,13 @@ public class ProductSearchCatalogJpaAdapter implements ProductSearchCatalog {
                    CAST(:query AS text) IS NULL
                    OR LOWER(p.name) LIKE LOWER(CONCAT('%', CAST(:query AS text), '%'))
                    OR LOWER(p.description) LIKE LOWER(CONCAT('%', CAST(:query AS text), '%'))
+                   OR (
+                       char_length(CAST(:query AS text)) >= 4
+                       AND (
+                           word_similarity(CAST(:query AS text), p.name) >= 0.45
+                           OR word_similarity(CAST(:query AS text), p.description) >= 0.45
+                       )
+                   )
                    OR p.category_id IN (
                        WITH RECURSIVE matching_categories(id) AS (
                            SELECT id FROM categories
