@@ -1,4 +1,5 @@
-import { pickRole, sessionApi, sessionStore } from '..';
+import { pickRole, sessionApi } from '../api/sessionApi';
+import { sessionStore } from './sessionStore';
 
 export async function signIn(values: { login: string; password: string }) {
   const tokens = await sessionApi.login({

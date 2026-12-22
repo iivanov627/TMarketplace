@@ -21,3 +21,8 @@ export const registerValidation = {
   passwordConfirm: (value: string, values: { password: string }) =>
     value !== values.password ? 'Пароли не совпадают' : null,
 };
+
+export const CODE_LENGTH = 6;
+
+export const confirmCodeValidation = (value: string) =>
+  /^\d{6}$/.test(value) ? null : `Введите ${CODE_LENGTH} цифр`;
