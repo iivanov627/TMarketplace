@@ -3,6 +3,10 @@ package com.example.catalog.application;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
 import com.example.catalog.dto.ProductResponse;
+import com.example.catalog.dto.ProductImageContent;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -14,6 +18,16 @@ public interface ProductFeatures {
                                       BigDecimal maxPrice, String attributes, Pageable pageable);
 
     ProductResponse getProductCard(UUID productId, UUID sellerId, boolean admin);
+
+    UUID uploadProductImage(UUID productId, UUID sellerId, boolean admin, MultipartFile file)
+            throws IOException;
+
+    void replaceProductImage(UUID productId, UUID imageId, UUID sellerId, boolean admin, MultipartFile file)
+            throws IOException;
+
+    ProductImageContent getProductImage(UUID productId, UUID imageId, UUID sellerId, boolean admin);
+
+    void deleteProductImage(UUID productId, UUID imageId, UUID sellerId, boolean admin);
 
     ProductResponse createDraft(ProductDraftRequest request);
 

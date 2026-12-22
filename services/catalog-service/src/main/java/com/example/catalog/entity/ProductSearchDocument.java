@@ -10,7 +10,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-@Document(indexName = "${catalog.search.index:products_substring_v1}", createIndex = false)
+@Document(indexName = "${catalog.search.index:products_substring_v3}", createIndex = false)
 public record ProductSearchDocument(
         @Id UUID id,
 

@@ -1,5 +1,6 @@
 package com.example.catalog.service;
 
+import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.entity.ProductSearchDocument;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
 import com.example.catalog.entity.Product;
@@ -7,9 +8,11 @@ import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.dto.AttributeFilterResponse;
 import com.example.catalog.dto.CategoryAttribute;
 import com.example.catalog.enums.AttributeType;
+import com.example.catalog.port.ProductSearch;
 
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -49,7 +52,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 @Service
-public class ElasticsearchProductSearchService {
+public class ElasticsearchProductSearchService implements ProductSearch {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchProductSearchService.class);
     private static final String PRODUCT_INDEX_DEFINITION = """
@@ -75,26 +78,11 @@ public class ElasticsearchProductSearchService {
                           }
                         },
                         "mappings": {
-                          "dynamic_templates": [
-                            {
-                              "attributes_strings": {
-                                "path_match": "attributes.*",
-                                "match_mapping_type": "string",
-                                "mapping": {
-                                  "type": "text",
-                                  "fields": {
-                                    "keyword": {
-                                      "type": "keyword",
-                                      "ignore_above": 256
-                                    }
-                                  }
-                                }
-                              }
-                            }
-                          ],
                           "properties": {
                             "id": { "type": "keyword" },
                             "sellerId": { "type": "keyword" },
+                            "translatedName": { "type": "text", "fields": { "en": { "type": "text", "analyzer": "english" } } },
+                            "translatedDescription": { "type": "text", "fields": { "en": { "type": "text", "analyzer": "english" } } },
                             "categoryId": { "type": "keyword" },
                             "name": {
                               "type": "text",
@@ -102,6 +90,14 @@ public class ElasticsearchProductSearchService {
                                 "keyword": {
                                   "type": "keyword",
                                   "ignore_above": 256
+                                },
+                                "en": {
+                                  "type": "text",
+                                  "analyzer": "english"
+                                },
+                                "ru": {
+                                  "type": "text",
+                                  "analyzer": "russian"
                                 },
                                 "substring": {
                                   "type": "text",
@@ -113,6 +109,14 @@ public class ElasticsearchProductSearchService {
                             "description": {
                               "type": "text",
                               "fields": {
+                                "en": {
+                                  "type": "text",
+                                  "analyzer": "english"
+                                },
+                                "ru": {
+                                  "type": "text",
+                                  "analyzer": "russian"
+                                },
                                 "substring": {
                                   "type": "text",
                                   "analyzer": "product_substring_index",
@@ -135,16 +139,23 @@ public class ElasticsearchProductSearchService {
 
     private final ElasticsearchClient client;
     private final ObjectMapper objectMapper;
+    private final CategoryCatalog categories;
     private final String indexName;
 
     private final AtomicBoolean indexInitialized = new AtomicBoolean(false);
 
+    private final SearchQueryTranslator searchQueryTranslator;
+
     public ElasticsearchProductSearchService(
             ElasticsearchClient client,
             ObjectMapper objectMapper,
-            @Value("${catalog.search.index:products_substring_v1}") String indexName) {
+            CategoryCatalog categories,
+            SearchQueryTranslator searchQueryTranslator,
+            @Value("${catalog.search.index:products_substring_v3}") String indexName) {
         this.client = client;
         this.objectMapper = objectMapper;
+        this.categories = categories;
+        this.searchQueryTranslator = searchQueryTranslator;
         this.indexName = indexName;
     }
 
@@ -167,6 +178,7 @@ public class ElasticsearchProductSearchService {
         }
     }
 
+    @Override
     @CircuitBreaker(name = "elasticsearch", fallbackMethod = "fallbackSearch")
     public Page<ProductSearchDocument> searchPublished(
             String text,
@@ -177,14 +189,64 @@ public class ElasticsearchProductSearchService {
             Pageable pageable
     ) {
         Map<String, List<JsonNode>> attributeFilters = parseAttributes(attributes);
+        boolean hasSearchText = text != null && !text.isBlank();
+        var translatedText = searchQueryTranslator.translate(text);
+        List<FieldValue> matchingCategoryIds = hasSearchText
+                ? categories.findCategoryAndDescendantIdsByName(text).stream()
+                .map(id -> FieldValue.of(id.toString()))
+                .toList()
+                : List.of();
         Query query = Query.of(q -> q.bool(bool -> {
-            if (text == null || text.isBlank()) {
-                bool.must(m -> m.matchAll(matchAll -> matchAll));
-            } else {
-                bool.must(m -> m.multiMatch(mm -> mm
+            if (hasSearchText) {
+                bool.should(m -> m.constantScore(c -> c
+                        .filter(f -> f.term(t -> t.field("name.keyword")
+                                .value(text).caseInsensitive(true)))
+                        .boost(100f)));
+                bool.should(m -> m.matchPhrase(phrase -> phrase
+                        .field("name").query(text).boost(12f)));
+                bool.should(m -> m.multiMatch(mm -> mm
+                        .query(text)
+                        .fields("name^5", "description")
+                        .operator(Operator.And)
+                        .boost(3f)));
+                bool.should(m -> m.multiMatch(mm -> mm
                         .query(text)
                         .fields("name^3", "name.substring^3",
-                                "description", "description.substring")));
+                                "description", "description.substring")
+                        .minimumShouldMatch("75%")
+                        .boost(0.5f)));
+                bool.should(m -> m.multiMatch(mm -> mm
+                        .query(text)
+                        .fields("name.ru^3", "description.ru", "name.en^3", "description.en",
+                                "translatedName.en^2", "translatedDescription.en")
+                        .operator(Operator.And)));
+                bool.should(keyboardLayoutQuery(text));
+                bool.should(m -> m.multiMatch(mm -> mm
+                        .query(text)
+                        .fields("name^3", "description", "translatedName^2", "translatedDescription")
+                        .fuzziness("AUTO")
+                        .minimumShouldMatch("75%")
+                        .boost(0.3f)));
+                translatedText.ifPresent(translation -> {
+                    bool.should(m -> m.multiMatch(mm -> mm
+                            .query(translation)
+                            .fields("name^3", "description", "name.ru^2", "description.ru",
+                                    "name.en^2", "description.en")
+                            .operator(Operator.And)
+                            .boost(0.5f)));
+                    bool.should(m -> m.multiMatch(mm -> mm
+                            .query(translation)
+                            .fields("name^3", "description")
+                            .fuzziness("AUTO")
+                            .operator(Operator.And)
+                            .boost(0.15f)));
+                });
+                if (!matchingCategoryIds.isEmpty()) {
+                    bool.should(m -> m.bool(category -> category.filter(f -> f.terms(t -> t
+                            .field("categoryId")
+                            .terms(values -> values.value(matchingCategoryIds))))));
+                }
+                bool.minimumShouldMatch("1");
             }
             bool.filter(f -> f.term(t -> t
                     .field("status")
@@ -237,7 +299,7 @@ public class ElasticsearchProductSearchService {
         }));
 
         try {
-            List<SortOptions> sorts = buildSort(pageable);
+            List<SortOptions> sorts = buildSort(pageable, hasSearchText);
 
             SearchResponse<ProductSearchDocument> response = client.search(s -> s
                             .index(indexName)
@@ -295,9 +357,16 @@ public class ElasticsearchProductSearchService {
     public void index(ProductSearchDocument document) {
         try {
             ensureIndex();
+            Map<String, Object> indexedDocument = objectMapper.convertValue(document,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+                    });
+            searchQueryTranslator.translate(document.name())
+                    .ifPresent(translation -> indexedDocument.put("translatedName", translation));
+            searchQueryTranslator.translate(document.description())
+                    .ifPresent(translation -> indexedDocument.put("translatedDescription", translation));
             client.index(i -> i.index(indexName)
                     .id(document.id().toString())
-                    .document(document));
+                    .document(indexedDocument));
         } catch (IOException | RuntimeException exception) {
             log.warn("Could not index product {} in Elasticsearch; SQL search alias remains available",
                     document.id(), exception);
@@ -583,10 +652,42 @@ public class ElasticsearchProductSearchService {
         throw new IllegalArgumentException("Unsupported attribute value");
     }
 
-    private List<SortOptions> buildSort(Pageable pageable) {
+    private Query keyboardLayoutQuery(String text) {
+        return Query.of(query -> query.bool(allWords -> {
+            for (String word : text.strip().split("\\s+")) {
+                allWords.must(clause -> clause.bool(alternatives -> {
+                    alternatives.should(original -> original.multiMatch(match -> match
+                            .query(word)
+                            .fields("name^3", "description", "name.ru^2", "description.ru",
+                                    "name.en^2", "description.en",
+                                    "translatedName.en", "translatedDescription.en")));
+                    KeyboardLayout.alternate(word).ifPresent(corrected -> {
+                        alternatives.should(candidate -> candidate.multiMatch(match -> match
+                                .query(corrected)
+                                .fields("name^3", "name.substring^2", "description",
+                                        "name.ru^2", "description.ru", "name.en^2", "description.en",
+                                        "translatedName.en", "translatedDescription.en")
+                                .boost(0.4f)));
+                        alternatives.should(candidate -> candidate.multiMatch(match -> match
+                                .query(corrected)
+                                .fields("name^3", "description", "translatedName^2", "translatedDescription")
+                                .fuzziness("AUTO")
+                                .boost(0.1f)));
+                    });
+                    return alternatives.minimumShouldMatch("1");
+                }));
+            }
+            return allWords.boost(0.4f);
+        }));
+    }
+
+    private List<SortOptions> buildSort(Pageable pageable, boolean hasSearchText) {
         List<SortOptions> sorts = new ArrayList<>();
 
         if (pageable.getSort().isUnsorted()) {
+            if (hasSearchText) {
+                sorts.add(SortOptions.of(s -> s.score(score -> score.order(SortOrder.Desc))));
+            }
             sorts.add(createSort("createdAt", SortOrder.Desc));
             return sorts;
         }
