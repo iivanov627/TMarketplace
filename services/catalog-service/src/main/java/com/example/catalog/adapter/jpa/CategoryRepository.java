@@ -41,4 +41,16 @@ interface CategoryRepository extends JpaRepository<Category, UUID> {
             SELECT id FROM category_tree
             """, nativeQuery = true)
     List<UUID> findCategoryAndDescendantIds(@Param("categoryId") UUID categoryId);
+
+    @Query(value = """
+            WITH RECURSIVE category_tree(id) AS (
+                SELECT id FROM categories WHERE strpos(lower(name), lower(:text)) > 0
+                UNION
+                SELECT child.id
+                FROM categories child
+                JOIN category_tree parent ON child.parent_id = parent.id
+            )
+            SELECT id FROM category_tree
+            """, nativeQuery = true)
+    List<UUID> findCategoryAndDescendantIdsByName(@Param("text") String text);
 }

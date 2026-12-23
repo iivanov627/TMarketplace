@@ -53,4 +53,9 @@ public class CategoryCatalogJpaAdapter implements CategoryCatalog {
     public long count() {
         return repository.count();
     }
+
+    @Override
+    public List<UUID> findCategoryAndDescendantIdsByName(String text) {
+        return repository.findCategoryAndDescendantIdsByName(text);
+    }
 }

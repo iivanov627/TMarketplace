@@ -75,12 +75,21 @@ services:
       CATALOG_DATABASE_USERNAME: ${CATALOG_DATABASE_USERNAME:-catalog_user}
       CATALOG_DATABASE_PASSWORD: ${CATALOG_DATABASE_PASSWORD:-local_catalog_password}
       ELASTICSEARCH_URI: ${ELASTICSEARCH_URI:-http://elasticsearch:9200}
+      CATALOG_TRANSLATION_URL: ${CATALOG_TRANSLATION_URL-http://libretranslate:5000}
+      CATALOG_TRANSLATION_API_KEY: ${CATALOG_TRANSLATION_API_KEY:-}
       KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
 
       CATALOG_OUTBOX_POLL_INTERVAL: 1000
 
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in infrastructure/.env}
       JWT_ISSUER: ${JWT_ISSUER:-auth-service}
+
+      S3_ENDPOINT: ${S3_ENDPOINT-http://local-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-product-images}
+      S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID-marketplace-local}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY-marketplace-local-development-only}
     depends_on:
       catalog-db:
         condition: service_healthy
@@ -88,6 +97,31 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      local-s3:
+        condition: service_started
+      libretranslate:
+        condition: service_started
+    networks:
+      - marketplace
+
+  libretranslate:
+    image: ${LIBRETRANSLATE_IMAGE:-libretranslate/libretranslate:latest}
+    environment:
+      LT_LOAD_ONLY: en,ru
+      LT_CHAR_LIMIT: 256
+    volumes:
+      - libretranslate-models:/home/libretranslate/.local
+    networks:
+      - marketplace
+
+  local-s3:
+    image: chrislusf/seaweedfs:4.57
+    environment:
+      AWS_ACCESS_KEY_ID: marketplace-local
+      AWS_SECRET_ACCESS_KEY: marketplace-local-development-only
+      S3_BUCKET: product-images
+    volumes:
+      - local-s3-data:/data
     networks:
       - marketplace
 
@@ -261,6 +295,8 @@ services:
 volumes:
   caddy-data:
   caddy-config:
+  libretranslate-models:
+  local-s3-data:
   auth-db-data:
   catalog-db-data:
   elasticsearch-data:

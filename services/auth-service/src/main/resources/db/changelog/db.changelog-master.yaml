@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/changes/002-add-admin-role.sql
   - include:
       file: db/changelog/changes/003-refresh-tokens-table.sql
+  - include:
+      file: db/changelog/changes/004-pending-registrations.sql
