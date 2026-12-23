@@ -36,10 +36,18 @@ function set(next: SessionData) {
   listeners.forEach((listener) => listener());
 }
 
+const reload = () => {
+  state = load();
+  listeners.forEach((listener) => listener());
+};
+
 export const sessionStore = {
   getState: () => state,
   setSession: (accessToken: string, refreshToken: string, viewer: Viewer) =>
     set({ accessToken, refreshToken, viewer }),
+  setTokens: (accessToken: string, refreshToken: string) =>
+    set({ ...state, accessToken, refreshToken }),
+  reload,
   clear: () => set(EMPTY),
   subscribe: (listener: () => void) => {
     listeners.add(listener);
@@ -48,6 +56,15 @@ export const sessionStore = {
     };
   },
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== STORAGE_KEY) return;
+    reload();
+  });
+}
+
+
 
 export function useViewer(): Viewer {
   return useSyncExternalStore(sessionStore.subscribe, () => state.viewer);

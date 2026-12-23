@@ -27,7 +27,7 @@ export const sessionApi = {
     await apiClient.post(
       '/auth/logout',
       { refreshToken },
-      { baseURL: '' },
+      { baseURL: '', skipAuth: true },
     );
   },
 
@@ -54,6 +54,15 @@ export const sessionApi = {
       baseURL: '',
       skipAuth: true,
     });
+    return data;
+  },
+
+  async refresh(refreshToken: string): Promise<TokenResponse> {
+    const { data } = await apiClient.post<TokenResponse>(
+      '/auth/refresh',
+      { refreshToken },
+      { baseURL: '', skipAuth: true },
+    );
     return data;
   },
 };
