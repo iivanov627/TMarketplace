@@ -9,8 +9,9 @@ import { isApiError } from '../../../shared/api';
 import { ROUTES } from '../../../shared/config/routes';
 import { getErrorMessage } from '../../../shared/lib/errors/getErrorMessage';
 import { useGoBack } from '../../../shared/lib/navigation/useGoBack';
-import { Amount, CircleIconButton, EmptyState, ErrorState, ProductImage } from '../../../shared/ui';
+import { Amount, CircleIconButton, EmptyState, ErrorState } from '../../../shared/ui';
 import { ProductPageSkeleton } from './ProductPageSkeleton';
+import { ProductGallery } from './ProductGallery';
 
 function formatAttributeValue(value: string | number | boolean, unit?: string): string {
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
@@ -67,8 +68,12 @@ export function ProductPage() {
 
   return (
     <Stack gap="md" pb={canBuy ? 96 : 'xl'}>
-      <Box pos="relative">
-        <ProductImage src={product.imageUrl} alt={product.name} size="full" />
+      <Box
+        pos="relative"
+        mx="calc(var(--mantine-spacing-md) * -1)"
+        mt="calc(var(--mantine-spacing-md) * -1)"
+      >
+        <ProductGallery images={product.imageUrls} alt={product.name} />
         <Box pos="absolute" top={12} left={12}>
           <CircleIconButton aria-label="Назад в каталог" onClick={goBack}>
             <IconArrowLeft size={20} />
@@ -76,7 +81,22 @@ export function ProductPage() {
         </Box>
       </Box>
 
-      <Stack gap={6}>
+      <Stack gap={6} pt={4}>
+        <Group justify="space-between" align="center">
+          <Amount value={product.price} variant="bonus" fz={22} fw={700} />
+          {isOutOfStock ? (
+            <Badge color="gray" variant="light">
+              Нет в наличии
+            </Badge>
+          ) : (
+            <Text size="xs" c="dimmed">
+              В наличии: {product.stock} шт.
+            </Text>
+          )}
+        </Group>
+
+        <Divider color="gray.2" my={4} />
+
         {category && (
           <Badge
             component={Link}
@@ -90,23 +110,11 @@ export function ProductPage() {
           </Badge>
         )}
 
-        <Title order={1} fz={22} lh={1.3}>
+        <Title order={1} fz={18} lh={1.3}>
           {product.name}
         </Title>
-
-        <Group justify="space-between" align="center">
-          <Amount value={product.price} variant="bonus" fz={26} fw={700} />
-          {isOutOfStock ? (
-            <Badge color="gray" variant="light">
-              Нет в наличии
-            </Badge>
-          ) : (
-            <Text size="xs" c="dimmed">
-              В наличии: {product.stock} шт.
-            </Text>
-          )}
-        </Group>
       </Stack>
+
 
       {product.description && (
         <Stack gap={6}>
@@ -150,7 +158,7 @@ export function ProductPage() {
        pos="fixed"
        left={0}
        right={0}
-       bottom={72} 
+       bottom={62} 
        px="md"
        pt="xs"
        pb="xs"

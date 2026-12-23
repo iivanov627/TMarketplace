@@ -7,8 +7,8 @@ import { BottomNav } from '../../widgets/bottom-nav';
 export function MainLayout() {
   return (
     <AppShell
-      header={{ height: 72 }}
-      footer={{ height: 72 }}
+      header={{ height: 64 }}
+      footer={{ height: 64 }}
       padding="md"
     >
       <AppShell.Header bg="white">

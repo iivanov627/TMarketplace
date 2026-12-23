@@ -67,4 +67,13 @@ export const productApi = {
     );
     return data;
   },
+
+  async uploadProductImage(productId: string, file: File): Promise<void> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    await apiClient.post(`/products/${productId}/images`, formData, {
+      headers: { 'Content-Type': undefined },
+    });
+  },
 };
