@@ -1,0 +1,64 @@
+[
+  {
+    "parent": "Электроника", "category": "Беспроводные наушники",
+    "metric": "Автономность", "unit": "ч",
+    "products": [
+      {"name":"Наушники Wave Mini","description":"Компактные вкладыши с микрофоном и зарядным футляром USB-C.","price":2490,"stock":38,"brand":"Wave","color":"Белый","value":6},
+      {"name":"Наушники Wave Quiet","description":"Полноразмерная модель с шумоподавлением для поездок в метро.","price":8990,"stock":12,"brand":"Wave","color":"Чёрный","value":32},
+      {"name":"Наушники Forma Run","description":"Гибкие заушины и защита от брызг для тренировок на улице.","price":4290,"stock":3,"brand":"Forma","color":"Синий","value":9},
+      {"name":"Наушники Forma Studio","description":"Мягкие сменные амбушюры и съёмный кабель для работы за столом.","price":12490,"stock":7,"brand":"Forma","color":"Белый","value":48},
+      {"name":"Наушники Wave Air","description":"Открытая посадка и два микрофона для звонков на ходу.","price":3690,"stock":18,"brand":"Wave","color":"Синий","value":8,"target":"PENDING_MODERATION"}
+    ]
+  },
+  {
+    "parent": "Электроника", "category": "Портативные колонки",
+    "metric": "Мощность", "unit": "Вт",
+    "products": [
+      {"name":"Колонка Echo Pocket","description":"Лёгкая Bluetooth-колонка со шнурком для крепления на рюкзак.","price":1590,"stock":42,"brand":"Echo","color":"Зелёный","value":5},
+      {"name":"Колонка Echo Beach","description":"Влагозащищённый корпус и крупные кнопки управления для отдыха у воды.","price":3990,"stock":14,"brand":"Echo","color":"Синий","value":15},
+      {"name":"Колонка Forma Home","description":"Стереоколонка с тканевой отделкой и линейным входом для проигрывателя.","price":7490,"stock":8,"brand":"Forma","color":"Бежевый","value":30},
+      {"name":"Колонка Echo Camp","description":"Складная ручка и встроенный фонарь для вечеров в кемпинге.","price":5290,"stock":1,"brand":"Echo","color":"Зелёный","value":20}
+    ]
+  },
+  {
+    "parent": "Дом и кухня", "category": "Термокружки",
+    "metric": "Объём", "unit": "мл",
+    "products": [
+      {"name":"Термокружка Nord City","description":"Узкий корпус помещается в автомобильный подстаканник. Крышка открывается одной рукой.","price":1290,"stock":62,"brand":"Nord","color":"Синий","value":350},
+      {"name":"Термокружка Nord Trek","description":"Стальная кружка с двойными стенками и складной ручкой для походов.","price":1890,"stock":21,"brand":"Nord","color":"Зелёный","value":500},
+      {"name":"Термокружка Sova Latte","description":"Керамическое покрытие внутри и нескользящее силиконовое дно.","price":1490,"stock":0,"brand":"Sova","color":"Белый","value":400},
+      {"name":"Термокружка Sova Espresso","description":"Небольшая кружка под рожковую кофеварку со съёмной крышкой.","price":790,"stock":27,"brand":"Sova","color":"Белый","value":200}
+    ]
+  },
+  {
+    "parent": "Дом и кухня", "category": "Настольные лампы",
+    "metric": "Световой поток", "unit": "лм",
+    "products": [
+      {"name":"Лампа Luma Flex","description":"Гибкая стойка и три ступени яркости для чтения перед сном.","price":1590,"stock":29,"brand":"Luma","color":"Белый","value":350},
+      {"name":"Лампа Luma Desk","description":"Широкая световая панель с регулировкой температуры света и таймером.","price":3590,"stock":11,"brand":"Luma","color":"Чёрный","value":800},
+      {"name":"Лампа Sova Moon","description":"Матовый шар из стекла даёт мягкий рассеянный свет на прикроватной тумбе.","price":2190,"stock":5,"brand":"Sova","color":"Бежевый","value":220},
+      {"name":"Лампа Luma Clip","description":"Компактный светильник с прищепкой для полки или изголовья кровати.","price":990,"stock":46,"brand":"Luma","color":"Белый","value":180}
+    ]
+  },
+  {
+    "parent": "Спорт и отдых", "category": "Рюкзаки",
+    "metric": "Вместимость", "unit": "л",
+    "products": [
+      {"name":"Рюкзак Trassa Urban","description":"Городская модель с мягким отсеком для ноутбука 15 дюймов и карманом для ключей.","price":3490,"stock":20,"brand":"Trassa","color":"Чёрный","value":22},
+      {"name":"Рюкзак Nord Ridge","description":"Вентилируемая спинка, поясной ремень и чехол от дождя для горных маршрутов.","price":6790,"stock":4,"brand":"Nord","color":"Зелёный","value":36},
+      {"name":"Рюкзак Trassa Lite","description":"Складывается в собственный карман и занимает мало места в чемодане.","price":1190,"stock":33,"brand":"Trassa","color":"Синий","value":15},
+      {"name":"Рюкзак Nord Weekend","description":"Раскрывается как чемодан. Внутри есть сетчатая перегородка и ремни для одежды.","price":4590,"stock":10,"brand":"Nord","color":"Чёрный","value":28},
+      {"name":"Рюкзак Nord Trail","description":"Боковые стяжки и петли для треккинговых палок для похода выходного дня.","price":5690,"stock":6,"brand":"Nord","color":"Синий","value":32,"target":"DRAFT"}
+    ]
+  },
+  {
+    "parent": "Спорт и отдых", "category": "Коврики для йоги",
+    "metric": "Толщина", "unit": "мм",
+    "products": [
+      {"name":"Коврик для йоги Balance Start","description":"Лёгкий коврик с рельефной поверхностью и ремнём для переноски.","price":890,"stock":35,"brand":"Balance","color":"Синий","value":4},
+      {"name":"Коврик для йоги Balance Soft","description":"Толстая упругая основа смягчает опору на колени во время растяжки.","price":1690,"stock":16,"brand":"Balance","color":"Зелёный","value":8},
+      {"name":"Коврик для йоги Forma Line","description":"Разметка на поверхности помогает выравнивать положение рук и стоп.","price":2290,"stock":9,"brand":"Forma","color":"Синий","value":6},
+      {"name":"Коврик для йоги Forma Travel","description":"Тонкий складной коврик из каучука для занятий в поездках.","price":2790,"stock":2,"brand":"Forma","color":"Серый","value":2}
+    ]
+  }
+]

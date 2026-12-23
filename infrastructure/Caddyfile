@@ -1,0 +1,11 @@
+{$DEMO_DOMAIN} {
+    @gateway path /api/* /auth/* /swagger-ui* /webjars/* /v3/api-docs* /catalog/v3/api-docs* /auth-docs/v3/api-docs*
+
+    handle @gateway {
+        reverse_proxy api-gateway:8080
+    }
+
+    handle {
+        reverse_proxy frontend:80
+    }
+}
