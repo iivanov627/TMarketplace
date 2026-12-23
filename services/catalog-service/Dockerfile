@@ -4,7 +4,7 @@ COPY pom.xml .
 COPY .mvn .mvn
 COPY mvnw .
 COPY src src
-RUN mvn -B -DskipTests package
+RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked mvn -B -DskipTests package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

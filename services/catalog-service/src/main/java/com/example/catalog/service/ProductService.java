@@ -1,6 +1,23 @@
 package com.example.catalog.service;
 
 import com.example.catalog.application.ProductFeatures;
+import com.example.catalog.adapter.storage.S3ProductImageStorage;
+import com.example.catalog.dto.ProductImageContent;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Locale;
+
 import com.example.catalog.dto.ProductResponse;
 import com.example.catalog.dto.ProductDraftRequest;
 import com.example.catalog.dto.ProductInventoryUpdateRequest;
@@ -11,6 +28,7 @@ import com.example.catalog.entity.ProductSearchAlias;
 import com.example.catalog.entity.ProductStatus;
 import com.example.catalog.port.CategoryCatalog;
 import com.example.catalog.port.ProductCatalog;
+import com.example.catalog.port.ProductSearch;
 import com.example.catalog.port.ProductSearchCatalog;
 import com.example.catalog.exception.ElasticsearchUnavailableException;
 import com.example.catalog.event.ProductSearchEvent;
@@ -42,9 +60,11 @@ class ProductService implements ProductFeatures {
     private final ProductCatalog products;
     private final CategoryCatalog categories;
     private final ProductSearchCatalog searchAliases;
-    private final ElasticsearchProductSearchService elasticsearchSearch;
+    private final ProductSearch elasticsearchSearch;
     private final ObjectMapper objectMapper;
     private final OutboxEventService outboxEventService;
+    private final S3ProductImageStorage imageStorage;
+    private final JdbcTemplate jdbc;
 
     @Transactional(readOnly = true)
     public Page<ProductResponse> getProducts(
@@ -80,7 +100,8 @@ class ProductService implements ProductFeatures {
                             normalizedAttributes,
                             pageable
                     );
-            return results.map(this::toResponse);
+            var imageUrls = findImageUrls(results.stream().map(ProductSearchDocument::id).toList());
+            return results.map(product -> toResponse(product, imageUrls.getOrDefault(product.id(), List.of())));
         } catch (ElasticsearchUnavailableException exception) {
             log.warn("Elasticsearch is unavailable; searching the SQL alias table instead");
         }
@@ -95,11 +116,18 @@ class ProductService implements ProductFeatures {
                         normalizedAttributes,
                         pageable
                 );
-        return fallbackResults.map(this::toResponse);
+        var imageUrls = findImageUrls(fallbackResults.stream().map(ProductSearchAlias::getProductId).toList());
+        return fallbackResults.map(product -> toResponse(
+                product, imageUrls.getOrDefault(product.getProductId(), List.of())
+        ));
     }
 
     @Transactional(readOnly = true)
     public ProductResponse getProductCard(UUID productId, UUID sellerId, boolean admin) {
+        return toResponse(getVisibleProduct(productId, sellerId, admin));
+    }
+
+    private Product getVisibleProduct(UUID productId, UUID sellerId, boolean admin) {
         Product product = products.findById(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
@@ -109,7 +137,7 @@ class ProductService implements ProductFeatures {
             }
         }
 
-        return toResponse(product);
+        return product;
     }
 
     @Transactional
@@ -352,6 +380,162 @@ class ProductService implements ProductFeatures {
         return toResponse(product);
     }
 
+    @Override
+    public UUID uploadProductImage(
+            UUID productId, UUID sellerId, boolean admin, MultipartFile file
+    ) throws IOException {
+        getProductForActor(productId, sellerId, admin);
+
+        UUID imageId = UUID.randomUUID();
+        String objectKey = "products/" + productId + "/" + imageId;
+        uploadImageObject(objectKey, file);
+
+        try {
+            jdbc.update("""
+                    INSERT INTO product_images (id, product_id, object_key)
+                    VALUES (?, ?, ?)
+                    """, imageId, productId, objectKey);
+        } catch (RuntimeException exception) {
+            discardImageObject(objectKey);
+            throw exception;
+        }
+
+        return imageId;
+    }
+
+    @Override
+    public void replaceProductImage(
+            UUID productId, UUID imageId, UUID sellerId, boolean admin, MultipartFile file
+    ) throws IOException {
+        getProductForActor(productId, sellerId, admin);
+        String previousKey = findImageObjectKey(productId, imageId);
+        String replacementKey = "products/" + productId + "/" + UUID.randomUUID();
+        uploadImageObject(replacementKey, file);
+
+        try {
+            int queued = jdbc.update("""
+                    WITH replaced AS (
+                        UPDATE product_images SET object_key = ?
+                        WHERE product_id = ? AND id = ? AND object_key = ?
+                        RETURNING id
+                    )
+                    INSERT INTO product_image_deletions (object_key)
+                    SELECT ? FROM replaced
+                    """, replacementKey, productId, imageId, previousKey, previousKey);
+
+            if (queued == 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT, "Product image changed during replacement"
+                );
+            }
+        } catch (RuntimeException exception) {
+            discardImageObject(replacementKey);
+            throw exception;
+        }
+    }
+
+    private void uploadImageObject(String objectKey, MultipartFile file) throws IOException {
+        if (file.isEmpty() || file.getSize() > 5L * 1024 * 1024) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Expected an image up to 5 MB"
+            );
+        }
+
+        byte[] bytes = file.getBytes();
+        String contentType = detectImageContentType(bytes);
+        try {
+            imageStorage.upload(objectKey, contentType, bytes);
+        } catch (SdkException exception) {
+            throw imageStorageUnavailable(exception);
+        }
+    }
+
+    private void discardImageObject(String objectKey) {
+        try {
+            jdbc.update("""
+                    INSERT INTO product_image_deletions (object_key)
+                    SELECT ? WHERE NOT EXISTS (SELECT 1 FROM product_images WHERE object_key = ?)
+                    ON CONFLICT DO NOTHING
+                    """, objectKey, objectKey);
+        } catch (RuntimeException exception) {
+            log.warn("Could not queue cleanup for image {}", objectKey, exception);
+        }
+    }
+
+    @Override
+    public ProductImageContent getProductImage(
+            UUID productId, UUID imageId, UUID sellerId, boolean admin
+    ) {
+        getVisibleProduct(productId, sellerId, admin);
+
+        String objectKey = findImageObjectKey(productId, imageId);
+        try {
+            var object = imageStorage.read(objectKey);
+            return new ProductImageContent(object.response().contentType(), object.asByteArray());
+        } catch (NoSuchKeyException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product image not found");
+        } catch (SdkException exception) {
+            throw imageStorageUnavailable(exception);
+        }
+    }
+
+    @Override
+    public void deleteProductImage(UUID productId, UUID imageId, UUID sellerId, boolean admin) {
+        getProductForActor(productId, sellerId, admin);
+
+        int deleted = jdbc.update("""
+                DELETE FROM product_images WHERE product_id = ? AND id = ?
+                """, productId, imageId);
+        if (deleted == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product image not found");
+        }
+    }
+
+    private String findImageObjectKey(UUID productId, UUID imageId) {
+        return jdbc.query("""
+                        SELECT object_key FROM product_images WHERE product_id = ? AND id = ?
+                        """, (rs, row) -> rs.getString("object_key"), productId, imageId)
+                .stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Product image not found"
+                ));
+    }
+
+    private ResponseStatusException imageStorageUnavailable(SdkException exception) {
+        log.warn("S3 product image operation failed", exception);
+        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Image storage is unavailable");
+    }
+
+    private String detectImageContentType(byte[] bytes) {
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Expected PNG or JPEG");
+            }
+
+            var reader = readers.next();
+            try {
+                String type = switch (reader.getFormatName().toLowerCase(Locale.ROOT)) {
+                    case "png" -> "image/png";
+                    case "jpeg" -> "image/jpeg";
+                    default -> throw new ResponseStatusException(
+                            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Expected PNG or JPEG"
+                    );
+                };
+                reader.setInput(input);
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > 16_000_000) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Image exceeds 16 megapixels");
+                }
+                reader.read(0).flush();
+                return type;
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid image", exception);
+        }
+    }
+
     private Category getCategory(UUID categoryId) {
         return categories.findById(categoryId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
@@ -386,11 +570,30 @@ class ProductService implements ProductFeatures {
                 product.getPrice(),
                 product.getStock(),
                 product.getStatus(),
-                product.getAttributes()
+                product.getAttributes(),
+                findImageUrls(List.of(product.getId())).getOrDefault(product.getId(), List.of())
         );
     }
 
-    private ProductResponse toResponse(ProductSearchAlias product) {
+    private Map<UUID, List<String>> findImageUrls(List<UUID> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<UUID, List<String>> urls = new HashMap<>();
+        new NamedParameterJdbcTemplate(jdbc).query("""
+                SELECT product_id, id FROM product_images
+                WHERE product_id IN (:ids)
+                ORDER BY created_at, id
+                """, Map.of("ids", productIds), rs -> {
+            UUID productId = rs.getObject("product_id", UUID.class);
+            urls.computeIfAbsent(productId, id -> new ArrayList<>())
+                    .add("/api/products/" + productId + "/images/" + rs.getObject("id"));
+        });
+        return urls;
+    }
+
+    private ProductResponse toResponse(ProductSearchAlias product, List<String> imageUrls) {
         return new ProductResponse(
                 product.getProductId(),
                 product.getSellerId(),
@@ -400,11 +603,12 @@ class ProductService implements ProductFeatures {
                 product.getPrice(),
                 product.getStock(),
                 product.getStatus(),
-                product.getAttributes()
+                product.getAttributes(),
+                imageUrls
         );
     }
 
-    private ProductResponse toResponse(ProductSearchDocument product) {
+    private ProductResponse toResponse(ProductSearchDocument product, List<String> imageUrls) {
         return new ProductResponse(
                 product.id(),
                 product.sellerId(),
@@ -414,7 +618,8 @@ class ProductService implements ProductFeatures {
                 product.price(),
                 product.stock(),
                 product.status(),
-                product.attributes()
+                product.attributes(),
+                imageUrls
         );
     }
 
