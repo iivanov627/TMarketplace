@@ -58,6 +58,8 @@ public class JwtSecurityConfig {
                 .authorizeExchange(exchanges -> exchanges
                         .pathMatchers(HttpMethod.POST,
                                 "/auth/register",
+                                "/auth/register/confirm",
+                                "/auth/register/resend",
                                 "/auth/login",
                                 "/auth/refresh",
                                 "/auth/logout").permitAll()
