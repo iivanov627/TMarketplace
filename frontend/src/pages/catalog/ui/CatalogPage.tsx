@@ -6,7 +6,7 @@ import {
   SimpleGrid,
   Stack,
 } from "@mantine/core";
-import { useDocumentTitle } from "@mantine/hooks";
+import { useDocumentTitle, useDebouncedValue } from "@mantine/hooks";
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 
@@ -36,10 +36,13 @@ export function CatalogPage() {
   const canBuy = viewer.role === "guest" || viewer.role === "buyer";
 
   const { params, update, reset } = useCatalogParams();
+  const trimmedQ = params.q.trim();
+  const [debouncedQ] = useDebouncedValue(trimmedQ, 400);
+  const q = trimmedQ === "" ? "" : debouncedQ;
 
   const { data, isPending, isError, error, refetch, isPlaceholderData } =
     useProducts({
-      q: params.q || undefined,
+      q: q || undefined,
       categoryId: params.categoryId,
       minPrice: params.minPrice,
       maxPrice: params.maxPrice,
