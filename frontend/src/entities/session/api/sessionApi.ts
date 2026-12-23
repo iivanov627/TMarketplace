@@ -41,8 +41,16 @@ export const sessionApi = {
     return data;
   },
 
-  async register(body: { login: string; password: string }): Promise<UserResponse> {
-    const { data } = await apiClient.post<UserResponse>('/auth/register', body, {
+  async register(body: { login: string; password: string }): Promise<void> {
+    await apiClient.post('/auth/register', body, { baseURL: '', skipAuth: true });
+  },
+
+  async resendCode(login: string): Promise<void> {
+    await apiClient.post('/auth/register/resend', { login }, { baseURL: '', skipAuth: true });
+  },
+
+  async confirmRegistration(body: { login: string; code: string }): Promise<UserResponse> {
+    const { data } = await apiClient.post<UserResponse>('/auth/register/confirm', body, {
       baseURL: '',
       skipAuth: true,
     });
