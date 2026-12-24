@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run with Bash on the Compose host, or use a real ADMIN access token over HTTPS.
+# Run on the Compose host for a demo, or use an existing ADMIN over HTTPS.
 set -euo pipefail
 set +x
 umask 077
@@ -9,9 +9,11 @@ die() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
 bash infrastructure/demo/seed.sh --bootstrap
-    Локальный Compose. Создать демо-аккаунты и назначить ADMIN и SELLER в auth-db.
+    Локальный Compose. Войти как ADMIN или создать новый демо-ADMIN в auth-db.
+    Логин и пароль вводятся в запросе или задаются в SEED_ADMIN_LOGIN/SEED_ADMIN_PASSWORD.
 bash infrastructure/demo/seed.sh
-    Только API. Ввести access token администратора или задать SEED_ADMIN_TOKEN.
+    Только API. Ввести access token администратора или задать SEED_ADMIN_TOKEN
+    либо SEED_ADMIN_LOGIN и SEED_ADMIN_PASSWORD.
     SEED_BASE_URL по умолчанию http://127.0.0.1:8080, SEED_SELLER_ID по умолчанию ID админа.
 HELP
 }
@@ -30,7 +32,7 @@ base=${SEED_BASE_URL:-http://127.0.0.1:8080}
 base=${base%/}
 if (( bootstrap )); then
     [[ $base == http://127.0.0.1:8080 ]] || die '--bootstrap работает только с локальным Gateway на 127.0.0.1:8080.'
-    for tool in docker openssl; do
+    for tool in docker; do
         command -v "$tool" >/dev/null || die "Для --bootstrap нужен $tool."
     done
 elif [[ ! $base =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ && ! $base =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]; then
@@ -79,85 +81,78 @@ mkdir -p "$state"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 json -e 'type == "array" and length > 0 and
-    ([.[].products[].name] | length == (unique | length))' catalog.json >/dev/null ||
+    ([.[].products[].name] | length == (unique | length)) and
+    (all(.[].products[] | select((.target // "PUBLISHED") == "PUBLISHED");
+        (.image | type) == "string" and (.image | test("^[a-z0-9-]+[.]jpg$"))))' catalog.json >/dev/null ||
     die 'Проверь catalog.json и уникальность названий товаров.'
+json -r '.[].products[] | .image // empty' catalog.json > "$tmp/image-list"
+while IFS= read -r image; do
+    [[ $image =~ ^[a-z0-9-]+\.jpg$ && -s "images/$image" ]] || die "Нет файла images/$image."
+done < "$tmp/image-list"
 printf 'Gateway %s\n' "$base"
 request GET /api/categories
 categories=$reply
 json -e 'type == "array"' <<< "$categories" >/dev/null || die 'Gateway не вернул список категорий.'
 
-# Auth only registers BUYERs. Grant extra roles exclusively to newly registered
-# accounts with a matching UUID and generated login in this Compose project.
-grant_role() {
-    local id=$1 login=$2 role=$3
-    uuid "$id" || die 'Регистрация не вернула UUID.'
-    docker compose -f ../docker-compose.yml exec -T auth-db \
-        sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' \
-        sh -v "uid=$id" -v "login=$login" -v "role=$role" <<'SQL' >/dev/null
-INSERT INTO user_roles (user_id, role_id)
-SELECT u.id, r.id FROM users u CROSS JOIN roles r
-WHERE u.id = :'uid'::uuid AND u.login = :'login' AND r.name = :'role'
-ON CONFLICT (user_id, role_id) DO NOTHING;
+# The trusted Compose operator may provision a NEW demo administrator directly
+# in auth-db. This does not bypass email verification for normal API registration
+# or alter passwords/roles of existing users. Only a BCrypt hash reaches psql.
+provision_admin() {
+    local login=$1 password=$2 line hash inserted
+    command -v htpasswd >/dev/null || die 'Для нового демо-ADMIN установи apache2-utils (htpasswd).'
+    [[ ${#password} -ge 8 && ${#password} -le 72 && $password =~ ^[[:graph:]]+$ &&
+        $password =~ [A-Z] && $password =~ [a-z] && $password =~ [0-9] && $password =~ [^[:alnum:]] ]] ||
+        die 'Для нового ADMIN нужен пароль 8–72 символа: латиница, цифры и спецсимвол.'
+    line=$(printf '%s\n' "$password" | htpasswd -nBi -C 10 seed | tr -d '\r') || die 'Не удалось создать BCrypt-хеш.'
+    hash=${line#seed:}
+    [[ $hash =~ ^\$2[aby]\$10\$[./A-Za-z0-9]{53}$ ]] || die 'Некорректный BCrypt-хеш.'
+    inserted=$(docker compose -f ../docker-compose.yml exec -T auth-db \
+        sh -c 'exec psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' \
+        sh -v "login=$login" -v "hash=$hash" <<'SQL'
+WITH inserted AS (
+    INSERT INTO users (login, password_hash)
+    SELECT :'login', :'hash'
+    WHERE EXISTS (SELECT 1 FROM roles WHERE name = 'ADMIN')
+    ON CONFLICT (login) DO NOTHING
+    RETURNING id
+), assigned AS (
+    INSERT INTO user_roles (user_id, role_id)
+    SELECT u.id, r.id FROM inserted u CROSS JOIN roles r WHERE r.name IN ('ADMIN', 'BUYER')
+    RETURNING user_id
+)
+SELECT id FROM inserted WHERE EXISTS (SELECT 1 FROM assigned WHERE user_id = inserted.id);
 SQL
+    ) || die 'Не удалось создать демо-ADMIN. Проверь миграции и auth-db.'
+    uuid "$inserted" || die 'Демо-ADMIN не создан: логин занят или отсутствует роль ADMIN. Существующие аккаунты не менялись.'
+    printf 'Создан новый демо-ADMIN.\n'
 }
 
-account() {
-    local role=$1 login credentials id pending="$state/$1.pending"
-    login=$(json -er --arg role "$role" '.[$role].login' < "$accounts")
-    credentials=$(json -ec --arg role "$role" '.[$role]' < "$accounts")
-    request POST /auth/register '' "$credentials" 409
-    if [[ $code == 201 && $role != BUYER ]]; then
-        id=$(json -er '.id' <<< "$reply")
-        uuid "$id" || die 'Регистрация не вернула UUID.'
-        printf '%s\n' "$id" > "$pending"
+admin=${SEED_ADMIN_TOKEN:-}
+if (( bootstrap )) || [[ -n ${SEED_ADMIN_LOGIN:-} ]]; then
+    login=${SEED_ADMIN_LOGIN:-}
+    password=${SEED_ADMIN_PASSWORD:-}
+    if [[ -z $login ]]; then read -r -p 'Логин демо-ADMIN: ' login; fi
+    if [[ -z $password ]]; then read -rs -p 'Пароль демо-ADMIN: ' password; printf '\n'; fi
+    login=$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')
+    [[ ${#login} -le 100 && $login =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die 'Нужен корректный email.'
+    [[ -n $password && $password != *$'\n'* && $password != *$'\r'* ]] || die 'Нужен пароль без перевода строки.'
+    credentials=$(printf '%s\n%s\n' "$login" "$password" | json -Rsc 'split("\n") | {login:.[0],password:.[1]}')
+    request POST /auth/login '' "$credentials" 401
+    if [[ $code == 401 ]]; then
+        (( bootstrap )) || die 'Неверный логин или пароль ADMIN.'
+        provision_admin "$login" "$password"
+        request POST /auth/login '' "$credentials"
     fi
-    # Retry a failed grant only for an ID saved from a successful registration.
-    if [[ -f $pending && $role != BUYER ]]; then
-        grant_role "$(< "$pending")" "$login" "$role"
-    fi
-    request POST /auth/login '' "$credentials"
-    access=$(json -er '.accessToken' <<< "$reply")
-    request GET /auth/whoami "$access"
-    json -e --arg login "$login" --arg role "$role" \
-        '.login == $login and (.roles | index($role) != null)' <<< "$reply" >/dev/null ||
-        die "У $login нет роли $role. Существующим аккаунтам роли автоматически не выдаются."
-    user_id=$(json -er '.id' <<< "$reply")
-    rm -f -- "$pending"
-    printf '%s  %s\n' "$role" "$login"
-}
-
-if (( bootstrap )); then
-    accounts="$state/accounts.json"
-    if [[ ! -e $accounts ]]; then
-        # Separate random passwords, generated once. Never print them to stdout.
-        openssl rand -hex 60 | tr -d '\r' | json -Rce '
-            select(length == 120) as $s |
-            def user($role; $i): {
-                login: ("demo." + $role + "." + $s[0:12] + "@example.com"),
-                password: ("Tm9!" + $s[$i:($i+36)])
-            };
-            {ADMIN:user("admin";12), SELLER:user("seller";48), BUYER:user("buyer";84)}
-        ' > "$state/accounts.tmp"
-        mv "$state/accounts.tmp" "$accounts"
-    fi
-    printf 'Файл с паролями: %s\n' "$accounts"
-    account ADMIN
-    admin=$access
-    account SELLER
-    seller=$user_id
-    actor=$access
-    account BUYER
-else
-    admin=${SEED_ADMIN_TOKEN:-}
-    if [[ -z $admin ]]; then
-        read -rs -p 'Access token ADMIN без Bearer: ' admin
-        printf '\n'
-    fi
-    request GET /auth/whoami "$admin"
-    json -e '.roles | index("ADMIN") != null' <<< "$reply" >/dev/null || die 'Нужна роль ADMIN.'
-    seller=${SEED_SELLER_ID:-$(json -er '.id' <<< "$reply")}
-    actor=$admin
+    admin=$(json -er '.accessToken' <<< "$reply")
+    unset password credentials SEED_ADMIN_PASSWORD
+elif [[ -z $admin ]]; then
+    read -rs -p 'Access token ADMIN без Bearer: ' admin
+    printf '\n'
 fi
+request GET /auth/whoami "$admin"
+json -e '.roles | index("ADMIN") != null' <<< "$reply" >/dev/null || die 'Нужна роль ADMIN. Существующим аккаунтам роли не выдаются.'
+seller=${SEED_SELLER_ID:-$(json -er '.id' <<< "$reply")}
+actor=$admin
 uuid "$seller" || die 'Нужен UUID продавца.'
 
 # Reuse the built-in "Электроника" root and any other matching categories.
@@ -183,19 +178,21 @@ ensure_category() {
 json -c '.[]' catalog.json > "$tmp/groups"
 while IFS= read -r group; do
     parent=$(json -r '.parent' <<< "$group")
-    leaf=$(json -r '.category' <<< "$group")
+    leaf=$(json -r '.category // empty' <<< "$group")
     ensure_category "$parent" null '[]'
-    attrs=$(json -c '[
+    if [[ -n $leaf ]]; then
+        attrs=$(json -c '[
         {name:"Бренд",type:"STRING",required:true},
         {name:"Цвет",type:"STRING",required:true},
         {name:.metric,type:"INTEGER",unit:.unit,required:true}
-    ]' <<< "$group")
-    ensure_category "$leaf" "\"$category_id\"" "$attrs"
+        ]' <<< "$group")
+        ensure_category "$leaf" "\"$category_id\"" "$attrs"
+    fi
     json -c --arg seller "$seller" --arg cat "$category_id" '
         .metric as $metric | .products[] |
-        {target:(.target // "PUBLISHED"), draft:{
+        {target:(.target // "PUBLISHED"), image:(.image // ""), draft:{
             sellerId:$seller, categoryId:$cat, name, description, price, stock,
-            attributes:{"Бренд":.brand,"Цвет":.color,($metric):.value}
+            attributes:(if $metric == null then {} else {"Бренд":.brand,"Цвет":.color,($metric):.value} end)
         }}' <<< "$group" >> "$tmp/items"
 done < "$tmp/groups"
 
@@ -222,10 +219,31 @@ done
 created=0
 skipped=0
 resumed=0
+images_uploaded=0
+images_present=0
+ensure_image() {
+    local product_id=$1 image=$2 http
+    [[ -n $image ]] || return 0
+    request GET "/api/products/$product_id" "$admin"
+    if json -e '(.imageUrls // []) | length > 0' <<< "$reply" >/dev/null; then
+        images_present=$((images_present+1))
+        return 0
+    fi
+    http=$(curl -q -sS --connect-timeout 5 --max-time 40 --globoff \
+        -H @- -F "file=@images/$image;type=image/jpeg" -o "$tmp/upload-reply" \
+        -w '%{http_code}' "$base/api/products/$product_id/images" <<< "Authorization: Bearer $admin") ||
+        die "Не удалось загрузить $image. Повтори запуск."
+    [[ $http == 201 ]] || die "Загрузка $image — HTTP $http. Проверь S3 и повтори запуск."
+    request GET "/api/products/$product_id" "$admin"
+    json -e '(.imageUrls // []) | length > 0' <<< "$reply" >/dev/null || die "После загрузки $image не найден в карточке."
+    images_uploaded=$((images_uploaded+1))
+    printf '  Фото: %s\n' "$image"
+}
 while IFS= read -r item; do
     name=$(json -er '.draft.name' <<< "$item")
     draft=$(json -ec '.draft' <<< "$item")
     target=$(json -er '.target' <<< "$item")
+    image=$(json -r '.image' <<< "$item")
     case "$target" in
         PUBLISHED|PENDING_MODERATION|DRAFT) ;;
         *) die "Неизвестный целевой статус $target у «$name»." ;;
@@ -241,6 +259,7 @@ while IFS= read -r item; do
             '.sellerId == $d.sellerId and .categoryId == $d.categoryId and .name == $d.name' <<< "$reply" >/dev/null; then
             die "Карточка $id отличается от «$name». Проверь $journal."
         elif json -e '.done' <<< "$entry" >/dev/null; then
+            ensure_image "$id" "$image"
             skipped=$((skipped+1))
             continue
         else
@@ -251,6 +270,9 @@ while IFS= read -r item; do
         found=$(json -sr --argjson d "$draft" \
             'first(.[] | select(.categoryId == $d.categoryId and .name == $d.name) | .id) // empty' < "$tmp/public")
         if [[ -n $found ]]; then
+            id=$found
+            ensure_image "$id" "$image"
+            remember true
             skipped=$((skipped+1))
             continue
         fi
@@ -276,10 +298,12 @@ while IFS= read -r item; do
         status=$(json -er '.status' <<< "$reply")
         [[ $status == "$expected" ]] || die "После $action получили $status вместо $expected."
     done
+    ensure_image "$id" "$image"
     remember true
     printf '  %s  %s  %s\n' "$status" "$name" "$id"
 done < "$tmp/items"
 
 printf 'Новых категорий: %d. Товаров создано: %d, продолжено: %d, пропущено: %d.\n' \
     "$new_categories" "$created" "$resumed" "$skipped"
+printf 'Фото загружено: %d, уже были: %d.\n' "$images_uploaded" "$images_present"
 printf 'Журнал: %s\nПоисковый индекс обновляется асинхронно.\n' "$journal"
