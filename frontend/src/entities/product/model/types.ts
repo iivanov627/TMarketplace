@@ -21,7 +21,7 @@ export interface Product {
   stock: number;
   status: ProductStatus;
   attributes?: Record<string, AttributeValue | null>;
-  imageUrl?: string; 
+  imageUrls?: string[]; 
 }
 
 export type AttributeType = 'STRING' | 'NUMBER' | 'INTEGER' | 'BOOLEAN' | 'ENUM';

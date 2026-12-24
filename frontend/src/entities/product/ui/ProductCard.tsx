@@ -30,7 +30,7 @@ export function ProductCard({ product, actions, favorite }: ProductCardProps) {
               aria-label={product.name}
               style={{ display: 'block', width: '100%' }}
             >
-              <ProductImage src={product.imageUrl} alt={product.name} />
+              <ProductImage src={product.imageUrls?.[0]} alt={product.name} />
             </Link>
             {favorite && (
               <Box pos="absolute" top={8} right={8}>

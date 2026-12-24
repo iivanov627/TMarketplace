@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import type { AttributeFilterValues, AttributeValue } from '../../../entities/product';
 
@@ -68,11 +68,18 @@ export function useCatalogParams() {
     };
   }, [sp]);
 
+    const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const setSpRef = useRef(setSp);
+  setSpRef.current = setSp;
+
   const update = useCallback(
     (patch: Partial<CatalogParams>, opts?: { push?: boolean }) => {
-      const next = { ...params, ...patch };
+      const current = paramsRef.current;
+      const next = { ...current, ...patch };
       if (!('page' in patch)) next.page = 1;
-      if ('categoryId' in patch && patch.categoryId !== params.categoryId && !('attributes' in patch)) {
+      if ('categoryId' in patch && patch.categoryId !== current.categoryId && !('attributes' in patch)) {
         next.attributes = undefined;
       }
 
@@ -90,9 +97,9 @@ export function useCatalogParams() {
 
       if (next.sort) out.set('sort', next.sort);
       if (next.page > 1) out.set('page', String(next.page));
-      setSp(out, { replace: !opts?.push });
+      setSpRef.current(out, { replace: !opts?.push });
     },
-    [params, setSp],
+    [],
   );
 
   const reset = useCallback(() => setSp(new URLSearchParams(), { replace: true }), [setSp]);
